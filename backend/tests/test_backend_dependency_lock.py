@@ -125,8 +125,13 @@ def _release(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in release.group(0).split("."))
 
 
-def test_locked_numpy_and_boto3_meet_version_floors():
-    floors = {"numpy": "2.4.6", "boto3": "1.44.10"}
+def test_locked_dependencies_meet_version_floors():
+    floors = {
+        "numpy": "2.4.6",
+        "boto3": "1.44.12",
+        "botocore": "1.44.12",
+        "httpx": "0.29.0",
+    }
     lock = tomllib.loads((BACKEND_DIR / "uv.lock").read_text())
 
     locked: dict[str, list[str]] = {}

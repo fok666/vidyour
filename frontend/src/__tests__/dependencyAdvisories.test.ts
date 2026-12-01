@@ -95,6 +95,11 @@ describe('dependency advisories', () => {
         '@types/react': '19.0.0',
         '@types/react-dom': '19.3.0',
         '@types/node': '26.6.6',
+        '@testing-library/jest-dom': '8.0.0',
+        jsdom: '31.0.1',
+        typescript: '7.0.2',
+        postcss: '8.5.34',
+        'lucide-react': '1.82.0',
       }),
     ).toEqual([]);
   });
@@ -153,7 +158,24 @@ describe('dependency advisories', () => {
         'react-dom': '19.3.1',
         '@types/react-dom': '19.3.0',
         '@types/node': '26.6.6',
+        '@testing-library/jest-dom': '8.0.0',
+        jsdom: '31.0.1',
+        typescript: '7.0.2',
+        postcss: '8.5.34',
+        'lucide-react': '1.82.0',
       }),
+    ).toEqual([]);
+  });
+
+  it('declares @testing-library/dom 10 for the jest-dom peer and locks every instance to major 10', () => {
+    const declared = packageJson.devDependencies?.['@testing-library/dom'] ?? 'missing';
+    expect(declared).toMatch(/^\^10\.\d+\.\d+$/);
+    const instances = instancesOf('@testing-library/dom');
+    expect(instances.length).toBeGreaterThan(0);
+    expect(
+      instances
+        .filter(([, version]) => parseVersion(version)[0] !== 10)
+        .map(([key, version]) => `${key}@${version}`),
     ).toEqual([]);
   });
 

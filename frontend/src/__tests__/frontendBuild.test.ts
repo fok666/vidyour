@@ -1,34 +1,24 @@
 // @vitest-environment node
 
-import { dirname, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import type { Rollup } from 'vite';
 import { describe, expect, it } from 'vitest';
-import ts from 'typescript';
 import { build } from 'vite';
 
 const frontendRoot = process.cwd();
 
 describe('frontend production readiness', () => {
   it('type-checks every configured source file with no emitted files', () => {
-    const configPath = resolve(frontendRoot, 'tsconfig.json');
-    const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
-    expect(configFile.error).toBeUndefined();
-
-    const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, dirname(configPath));
-    const compilerOptions = { ...parsed.options, noEmit: true };
-    expect(compilerOptions.noEmit).toBe(true);
-
-    const program = ts.createProgram({
-      rootNames: parsed.fileNames,
-      options: compilerOptions,
-      projectReferences: parsed.projectReferences,
+    const result = spawnSync(
+      process.execPath,
+      [resolve(frontendRoot, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', 'tsconfig.json'],
+      { cwd: frontendRoot, encoding: 'utf8' },
+    );
+    expect({ status: result.status, output: result.stdout + result.stderr }).toEqual({
+      status: 0,
+      output: '',
     });
-    const diagnostics = ts.getPreEmitDiagnostics(program);
-    expect(
-      diagnostics.map((diagnostic) =>
-        ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
-      ),
-    ).toEqual([]);
   });
 
   it('builds the real app and stylesheet into an in-memory production bundle', async () => {
