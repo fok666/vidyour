@@ -27,6 +27,9 @@ _MEDIA_KIND_BY_EXTENSION = {
 }
 
 
+_ALLOWED_EXECUTABLES = ("ffmpeg", "ffprobe")
+
+
 @dataclass
 class MediaProbeResult:
     width: int | None = None
@@ -72,13 +75,17 @@ def _media_path(path: str | Path, data_dir: str | Path | None) -> Path:
 
 
 def _run_process(process_runner: Callable[..., Any] | None, command: list[str]) -> Any:
+    # Executable comes from a constant allowlist, never from the caller's list.
+    executable = next((name for name in _ALLOWED_EXECUTABLES if command and command[0] == name), None)
+    if executable is None:
+        raise ValueError(f"Executable not allowed: {command[0] if command else '(none)'}")
     for index, argument in enumerate(command[:-1]):
         if argument == "-i" and not os.path.isabs(command[index + 1]):
             raise ValueError(f"ffmpeg input path must be absolute: {command[index + 1]}")
     if command and not os.path.isabs(command[-1]):
         raise ValueError(f"Process path argument must be absolute: {command[-1]}")
     runner = process_runner or subprocess.run
-    return runner(command, capture_output=True, text=True, check=True)
+    return runner([executable, *command[1:]], capture_output=True, text=True, check=True)
 
 
 def _parse_rate(value: Any) -> float | None:
