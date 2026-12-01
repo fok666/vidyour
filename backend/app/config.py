@@ -13,21 +13,36 @@ DATA_DIR_MODE = 0o700
 DATA_FILE_MODE = 0o600
 
 
-def ensure_private_directory(path: str | Path) -> Path:
-    directory = Path(path)
-    directory.mkdir(parents=True, exist_ok=True, mode=DATA_DIR_MODE)
+def _resolve_root(root: str | Path | None) -> str:
+    return os.path.realpath(root if root is not None else settings.data_dir)
+
+
+def ensure_private_directory(path: str | Path, root: str | Path | None = None) -> Path:
+    real_root = _resolve_root(root)
+    candidate = os.path.realpath(path)
+    if candidate == real_root:
+        directory = real_root
+    else:
+        if not candidate.startswith(real_root + os.sep):
+            raise ValueError(f"directory {candidate} is outside the allowed root {real_root}")
+        directory = candidate
+    Path(directory).mkdir(parents=True, exist_ok=True, mode=DATA_DIR_MODE)
     os.chmod(directory, DATA_DIR_MODE)
-    return directory
+    return Path(directory)
 
 
 @contextmanager
-def open_private_file(path: str | Path) -> Iterator[Any]:
+def open_private_file(path: str | Path, root: str | Path | None = None) -> Iterator[Any]:
+    real_root = _resolve_root(root)
     target = Path(path)
-    ensure_private_directory(target.parent)
+    candidate = os.path.normpath(os.path.join(os.path.realpath(target.parent), target.name))
+    if not candidate.startswith(real_root + os.sep):
+        raise ValueError(f"file {candidate} is outside the allowed root {real_root}")
+    ensure_private_directory(os.path.dirname(candidate), root=real_root)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
-    descriptor = os.open(target, flags, DATA_FILE_MODE)
+    descriptor = os.open(candidate, flags, DATA_FILE_MODE)
     try:
         os.fchmod(descriptor, DATA_FILE_MODE)
         with os.fdopen(descriptor, "wb") as stream:
@@ -38,8 +53,12 @@ def open_private_file(path: str | Path) -> Iterator[Any]:
             os.close(descriptor)
 
 
-def copy_private_file(source: str | Path, destination: str | Path) -> None:
-    with Path(source).open("rb") as source_file, open_private_file(destination) as target:
+def copy_private_file(source: str | Path, destination: str | Path, root: str | Path | None = None) -> None:
+    real_root = _resolve_root(root)
+    real_source = os.path.realpath(source)
+    if not real_source.startswith(real_root + os.sep):
+        raise ValueError(f"source {real_source} is outside the allowed root {real_root}")
+    with open(real_source, "rb") as source_file, open_private_file(destination, root=real_root) as target:
         while chunk := source_file.read(1024 * 1024):
             target.write(chunk)
 
@@ -109,11 +128,11 @@ class Settings(BaseSettings):
         }
 
     def ensure_data_dirs(self, mkdir: Any = None) -> None:
-        ensure_private_directory(self.data_dir)
+        ensure_private_directory(self.data_dir, root=self.data_dir)
         for name in ("assets", "clips", "thumbs", "renders", "tmp"):
             directory = self.data_dir / name
             if mkdir is None:
-                ensure_private_directory(directory)
+                ensure_private_directory(directory, root=self.data_dir)
             else:
                 mkdir(directory, parents=True, exist_ok=True, mode=DATA_DIR_MODE)
                 os.chmod(directory, DATA_DIR_MODE)

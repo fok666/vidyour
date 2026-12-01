@@ -1,5 +1,6 @@
 """Unit tests for the in-process JobManager (fake job repository, mocked cleanup)."""
 
+import logging
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -110,88 +111,127 @@ def test_successful_job_records_progress_and_completed_result(manager, repo):
 
 
 # ---------------------------------------------------------------------------
-# Behavior 2: CalledProcessError stderr truncated to last 20 lines + cleanup
+# Behavior 2: CalledProcessError never leaks stderr into job.error + cleanup
 # ---------------------------------------------------------------------------
 
+STDERR_LINES = [f"line{i}" for i in range(1, 30)] + [
+    "/srv/data/tmp/job-1/render.mp4: Invalid data"
+]
+STDERR_TEXT = "\n".join(STDERR_LINES)
 
-def test_called_process_error_keeps_last_20_stderr_lines_and_cleans_tmp(
-    manager, repo, cleanup
+CALLED_PROCESS_ERROR_STDERR = [
+    pytest.param(STDERR_TEXT, id="stderr-str"),
+    pytest.param(STDERR_TEXT.encode(), id="stderr-bytes"),
+    pytest.param(b"", id="stderr-empty"),
+]
+
+
+@pytest.mark.parametrize("stderr", CALLED_PROCESS_ERROR_STDERR)
+def test_called_process_error_records_generic_job_error_and_cleans_tmp(
+    manager, repo, cleanup, stderr
 ):
-    # GIVEN a worker raising CalledProcessError with 30 distinct stderr lines
-    stderr = "\n".join(f"line{i}" for i in range(1, 31))
-
+    # GIVEN a worker raising CalledProcessError whose stderr holds paths and tool output
     def worker(progress_cb):
-        raise subprocess.CalledProcessError(1, ["ffmpeg"], stderr=stderr)
+        raise subprocess.CalledProcessError(
+            1, ["ffmpeg", "-i", "/srv/data/assets/a.mp4"], stderr=stderr
+        )
 
     # WHEN it is submitted and awaited
     _run(manager, worker)
 
-    # THEN the job failed with only lines 11..30 and tmp cleanup ran
+    # THEN the job failed with the fixed generic message and tmp cleanup still ran
     final = repo.jobs.get("job-1")
     assert final is not None, "job-1 was never recorded in the repository"
     assert final.status == "failed"
-    assert final.error is not None
-    error_lines = {line.strip() for line in final.error.splitlines()}
-    for i in range(11, 31):
-        assert f"line{i}" in error_lines
-    for i in range(1, 11):
-        assert f"line{i}" not in error_lines
+    assert final.error == "Job failed"
     cleanup.assert_any_call(JOB_TMP_DIR)
 
 
-def test_called_process_error_decodes_bytes_before_taking_stderr_tail(manager, repo):
-    # GIVEN byte stderr with more than 20 lines and one invalid UTF-8 byte
-    stderr_lines = [f"line{i}".encode() for i in range(1, 22)] + [b"line22-\xff"]
-    stderr = b"\n".join(stderr_lines)
+# ---------------------------------------------------------------------------
+# Behavior 3: other exceptions never leak their text into job.error
+# ---------------------------------------------------------------------------
 
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(RuntimeError("Gemini rate limit exceeded (429)"), id="rate-limit"),
+        pytest.param(FileNotFoundError("/srv/data/assets/a.mp4"), id="file-not-found"),
+        pytest.param(RuntimeError("Render failed: /srv/data/tmp"), id="prefixed-render-failed"),
+    ],
+)
+def test_other_exception_records_generic_job_error(manager, repo, cleanup, error):
+    # GIVEN a worker raising an exception whose text is not an allow-listed message
     def worker(progress_cb):
-        raise subprocess.CalledProcessError(1, ["ffmpeg"], stderr=stderr)
+        raise error
 
-    # WHEN the worker is submitted and awaited
+    # WHEN it is submitted and awaited
     _run(manager, worker)
 
-    # THEN decoding uses replacement and truncation retains exactly the last 20 lines
+    # THEN the job failed with the fixed generic message and tmp cleanup still ran
     final = repo.jobs.get("job-1")
     assert final is not None, "job-1 was never recorded in the repository"
-    expected = "\n".join([*(f"line{i}" for i in range(3, 22)), "line22-\ufffd"])
-    assert final.error == expected
+    assert final.status == "failed"
+    assert final.error == "Job failed"
+    cleanup.assert_any_call(JOB_TMP_DIR)
 
 
-def test_called_process_error_with_empty_stderr_uses_exception_string(manager, repo):
-    # GIVEN a CalledProcessError with empty byte stderr
-    error = subprocess.CalledProcessError(1, ["ffmpeg"], stderr=b"")
+# ---------------------------------------------------------------------------
+# Behavior 4 (neutral): allow-listed public messages are recorded unchanged
+# ---------------------------------------------------------------------------
+
+PUBLIC_MESSAGES = [
+    "Render failed",
+    "Google Photos import failed",
+    "Project not found",
+    "Media analysis did not return a result",
+]
+
+
+@pytest.mark.parametrize("exc_type", [RuntimeError, ValueError])
+@pytest.mark.parametrize("message", PUBLIC_MESSAGES)
+def test_allow_listed_public_message_is_recorded_as_is(manager, repo, exc_type, message):
+    # GIVEN a worker raising an allow-listed message
+    def worker(progress_cb):
+        raise exc_type(message)
+
+    # WHEN it is submitted and awaited
+    _run(manager, worker)
+
+    # THEN the job failed with exactly that public message
+    final = repo.jobs.get("job-1")
+    assert final is not None, "job-1 was never recorded in the repository"
+    assert final.status == "failed"
+    assert final.error == message
+
+
+# ---------------------------------------------------------------------------
+# Behavior 5: failures are logged server-side with traceback and job id
+# ---------------------------------------------------------------------------
+
+
+def test_called_process_error_is_logged_server_side_with_traceback(manager, caplog):
+    # GIVEN a worker raising CalledProcessError with 30 stderr lines
+    stderr = "\n".join(f"line{i}" for i in range(1, 31))
+    error = subprocess.CalledProcessError(1, ["ffmpeg"], stderr=stderr)
 
     def worker(progress_cb):
         raise error
 
-    # WHEN the worker is submitted and awaited
-    _run(manager, worker)
-
-    # THEN the exception's exact fallback message is recorded
-    final = repo.jobs.get("job-1")
-    assert final is not None, "job-1 was never recorded in the repository"
-    assert final.error == "Command '['ffmpeg']' returned non-zero exit status 1."
-
-
-# ---------------------------------------------------------------------------
-# Behavior 3: generic exception message recorded + cleanup
-# ---------------------------------------------------------------------------
-
-
-def test_generic_exception_message_recorded_and_tmp_cleaned(manager, repo, cleanup):
-    # GIVEN a worker raising a RuntimeError
-    def worker(progress_cb):
-        raise RuntimeError("Gemini rate limit exceeded (429)")
-
     # WHEN it is submitted and awaited
-    _run(manager, worker)
+    with caplog.at_level(logging.ERROR, logger="app.jobs"):
+        _run(manager, worker)
 
-    # THEN the job failed with the exact message and tmp cleanup still ran
-    final = repo.jobs.get("job-1")
-    assert final is not None, "job-1 was never recorded in the repository"
-    assert final.status == "failed"
-    assert final.error == "Gemini rate limit exceeded (429)"
-    cleanup.assert_any_call(JOB_TMP_DIR)
+    # THEN an ERROR record from app.jobs names the job and carries the stderr tail and traceback
+    records = [
+        r for r in caplog.records if r.name == "app.jobs" and r.levelno == logging.ERROR
+    ]
+    assert records, "no ERROR record was logged on logger 'app.jobs'"
+    message = records[0].getMessage()
+    assert "job-1" in message
+    assert "line30" in message
+    assert records[0].exc_info is not None
+    assert records[0].exc_info[1] is error
 
 
 def test_uninspectable_worker_runs_without_job_id(manager, repo):

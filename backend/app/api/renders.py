@@ -1,6 +1,8 @@
 """Render job creation, polling, and local download API."""
 
+import logging
 import mimetypes
+import os
 import re
 import threading
 from pathlib import Path
@@ -12,8 +14,19 @@ from fastapi.responses import Response
 
 from app.services.media_probe import resolve_safe_path
 
+logger = logging.getLogger(__name__)
 _RENDER_PLAN_LOCK = threading.Lock()
 _JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _render_file(data_dir: str | Path, job_id: str) -> Path | None:
+    real_root = os.path.realpath(data_dir)
+    real = os.path.realpath(os.path.join(real_root, "renders", job_id + ".mp4"))
+    if not real.startswith(real_root + os.sep):
+        return None
+    if not os.path.isfile(real):
+        return None
+    return Path(real)
 
 
 def _byte_range(value: str, size: int) -> tuple[int, int]:
@@ -122,7 +135,9 @@ def create_renders_router(
                 return stored.model_dump()
             except Exception:
                 # Never place local paths, command arguments, or provider
-                # responses in a user-visible render job error.
+                # responses in a user-visible render job error; log the real
+                # cause server-side instead.
+                logger.exception("Render job %s failed", job_id)
                 raise RuntimeError("Render failed") from None
 
         try:
@@ -168,15 +183,14 @@ def create_renders_router(
         if not job.result or job.result.get("storage_backend") != "local":
             raise HTTPException(status_code=404, detail="Render not found")
         try:
-            path = resolve_safe_path(
-                app_settings.data_dir, Path("renders") / f"{job_id}.mp4"
-            )
+            path = _render_file(app_settings.data_dir, job_id)
         except (OSError, ValueError):
             raise HTTPException(status_code=404, detail="Render not found") from None
-        if not path.is_file():
+        if path is None:
             raise HTTPException(status_code=404, detail="Render not found")
 
         size = path.stat().st_size
+        media_type = mimetypes.guess_type(path.name)[0] or "video/mp4"
         headers = {"Accept-Ranges": "bytes"}
         if download:
             headers["Content-Disposition"] = (
@@ -186,7 +200,7 @@ def create_renders_router(
         if not range_header:
             return Response(
                 path.read_bytes(),
-                media_type=mimetypes.guess_type(path.name)[0] or "video/mp4",
+                media_type=media_type,
                 headers=headers,
             )
         try:
@@ -208,7 +222,7 @@ def create_renders_router(
         return Response(
             content,
             status_code=206,
-            media_type=mimetypes.guess_type(path.name)[0] or "video/mp4",
+            media_type=media_type,
             headers=headers,
         )
 

@@ -32,8 +32,8 @@ from app.services.media_probe import (
 _SERVABLE_DIRECTORIES = ("assets", "clips", "thumbs")
 
 
-def _write_private(path: str | Path, content: bytes) -> None:
-    with open_private_file(path) as output:
+def _write_private(path: str | Path, content: bytes, *, root: str | Path) -> None:
+    with open_private_file(path, root=root) as output:
         output.write(content)
 
 
@@ -96,7 +96,7 @@ def store_media_file(
 
         relative_local_path = f"assets/{asset_id}{original_suffix}"
         local_path = resolve_safe_path(data_dir, relative_local_path)
-        copy_private_file(source_file, local_path)
+        copy_private_file(source_file, local_path, root=data_dir)
         created_paths.append(local_path)
 
         relative_still_path = None
@@ -118,7 +118,7 @@ def store_media_file(
                 still_suffix = ".jpg"
             relative_still_path = f"assets/{asset_id}_still{still_suffix}"
             still_path = resolve_safe_path(data_dir, relative_still_path)
-            copy_private_file(still_source_path, still_path)
+            copy_private_file(still_source_path, still_path, root=data_dir)
             created_paths.append(still_path)
 
         probe_path = local_path if media_kind != "live_photo" else local_path
@@ -145,7 +145,7 @@ def store_media_file(
                 image.save(thumbnail_bytes, format="JPEG", optimize=True)
                 relative_thumbnail_path = f"thumbs/{asset_id}.jpg"
                 thumbnail_path = resolve_safe_path(data_dir, relative_thumbnail_path)
-                _write_private(thumbnail_path, thumbnail_bytes.getvalue())
+                _write_private(thumbnail_path, thumbnail_bytes.getvalue(), root=data_dir)
                 created_paths.append(thumbnail_path)
             finally:
                 if image is not None:
@@ -162,7 +162,7 @@ def store_media_file(
                 )
                 relative_thumbnail_path = f"thumbs/{asset_id}.jpg"
                 thumbnail_path = resolve_safe_path(data_dir, relative_thumbnail_path)
-                copy_private_file(thumb_temp, thumbnail_path)
+                copy_private_file(thumb_temp, thumbnail_path, root=data_dir)
                 created_paths.append(thumbnail_path)
             except Exception:
                 # A preview failure should not discard an otherwise valid video.
@@ -300,7 +300,7 @@ def create_media_router(
         data_dir = Path(configured_settings.data_dir).resolve()
         configured_settings.ensure_data_dirs()
         batch_dir = resolve_safe_path(data_dir, f"tmp/upload-{uuid.uuid4()}")
-        ensure_private_directory(batch_dir)
+        ensure_private_directory(batch_dir, root=data_dir)
         staged: list[dict[str, Any]] = []
         created_assets: list[MediaAsset] = []
         try:
@@ -308,7 +308,7 @@ def create_media_router(
                 filename = sanitize_filename(upload.filename or "file")
                 kind = classify_media_extension(filename)
                 path = resolve_safe_path(data_dir, f"tmp/upload-{uuid.uuid4()}{Path(filename).suffix.lower()}")
-                _write_private(path, upload.file.read())
+                _write_private(path, upload.file.read(), root=data_dir)
                 entry: dict[str, Any] = {
                     "filename": filename,
                     "kind": kind,

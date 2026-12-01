@@ -16,8 +16,10 @@ from app.providers.audio import get_audio_providers, search_audio_catalog
 _TRACK_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
-def _secure_provider_writer(path: str | Path, content: bytes) -> None:
-    with open_private_file(path) as output:
+def _secure_provider_writer(
+    path: str | Path, content: bytes, *, root: str | Path
+) -> None:
+    with open_private_file(path, root=root) as output:
         output.write(content)
 
 
@@ -95,13 +97,15 @@ def create_audio_catalog_router(
         data_dir = Path(configured_settings.data_dir).resolve()
         configured_settings.ensure_data_dirs()
         temp_dir = data_dir / "tmp" / f"audio-import-{uuid.uuid4()}"
-        ensure_private_directory(temp_dir)
+        ensure_private_directory(temp_dir, root=data_dir)
         old_writer = getattr(selected, "file_writer", None)
         try:
             # Providers receive only their own public ID. Client-supplied URLs
             # are neither accepted nor used to retrieve the selected media.
             if hasattr(selected, "file_writer") and old_writer is None:
-                selected.file_writer = _secure_provider_writer
+                selected.file_writer = lambda path, content: _secure_provider_writer(
+                    path, content, root=data_dir
+                )
             output_path = Path(selected.download_track(track_id, temp_dir))
             resolved_output = output_path.resolve()
             if not resolved_output.is_relative_to(temp_dir.resolve()) or not resolved_output.is_file():

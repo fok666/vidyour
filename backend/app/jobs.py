@@ -2,6 +2,7 @@
 
 import contextlib
 import inspect
+import logging
 import shutil
 import subprocess
 import threading
@@ -14,7 +15,16 @@ from typing import Any, Callable
 from app.db import Database
 from app.models import Job
 
+logger = logging.getLogger("app.jobs")
+
 STDERR_TAIL_LINES = 20
+GENERIC_JOB_ERROR = "Job failed"
+PUBLIC_JOB_ERRORS = (
+    "Render failed",
+    "Google Photos import failed",
+    "Project not found",
+    "Media analysis did not return a result",
+)
 
 
 def _utc_now() -> str:
@@ -25,15 +35,22 @@ def _remove_tree(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+def _stderr_tail(exc: subprocess.CalledProcessError) -> str:
+    stderr = exc.stderr
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    if not stderr:
+        return ""
+    return "\n".join(stderr.splitlines()[-STDERR_TAIL_LINES:])
+
+
 def _error_message(exc: BaseException) -> str:
-    """CalledProcessError keeps only the last 20 stderr lines; others use str(exc)."""
-    if isinstance(exc, subprocess.CalledProcessError):
-        stderr = exc.stderr
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", errors="replace")
-        if stderr:
-            return "\n".join(stderr.splitlines()[-STDERR_TAIL_LINES:])
-    return str(exc)
+    """Job.error is a fixed message; only allow-listed strings pass through."""
+    text = str(exc)
+    for public in PUBLIC_JOB_ERRORS:
+        if text == public:
+            return public
+    return GENERIC_JOB_ERROR
 
 
 def _accepts_job_id(worker: Callable[..., Any]) -> bool:
@@ -83,6 +100,10 @@ class JobManager:
                 job_id, status="completed", progress=100, result=result or {}, error=None
             )
         except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
+            detail = f"Job {job_id} failed"
+            if isinstance(exc, subprocess.CalledProcessError):
+                detail += f"; stderr tail:\n{_stderr_tail(exc)}"
+            logger.error(detail, exc_info=exc)
             self._update(job_id, status="failed", error=_error_message(exc))
         finally:
             # Cleanup must never crash the worker thread.

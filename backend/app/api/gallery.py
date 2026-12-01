@@ -1,5 +1,6 @@
 """Google Photos Picker session and import routers."""
 
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -11,10 +12,11 @@ from app.config import Settings, ensure_private_directory, open_private_file
 from app.services.media_probe import resolve_safe_path
 
 _SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
+logger = logging.getLogger(__name__)
 
 
-def _write_private(path: str | Path, content: bytes) -> None:
-    with open_private_file(path) as output:
+def _write_private(path: str | Path, content: bytes, *, root: str | Path) -> None:
+    with open_private_file(path, root=root) as output:
         output.write(content)
 
 
@@ -33,7 +35,10 @@ def create_gallery_router(
     configured_settings = context_value(context, "settings", app_settings) or Settings()
     analyzer = context_value(context, "analyzer")
     if picker is not None and hasattr(picker, "file_writer") and picker.file_writer is None:
-        picker.file_writer = _write_private
+        writer_root = Path(configured_settings.data_dir)
+        picker.file_writer = lambda path, content: _write_private(
+            path, content, root=writer_root
+        )
 
     @api.post("/gallery/google/sessions")
     def create_session() -> dict[str, Any]:
@@ -60,7 +65,7 @@ def create_gallery_router(
 
         def worker(progress: Any, job_id: str | None = None) -> dict[str, Any]:
             output_dir = Path(manager.tmp_dir(job_id)) if job_id else data_dir / "tmp" / session_id
-            ensure_private_directory(output_dir)
+            ensure_private_directory(output_dir, root=data_dir)
             try:
                 downloaded = picker.download_session_items(session_id, output_dir)
                 assets = []
@@ -90,6 +95,7 @@ def create_gallery_router(
                     )
                 return {"asset_ids": [asset.id for asset in assets]}
             except Exception:
+                logger.exception("Google Photos import job %s failed", job_id)
                 raise RuntimeError("Google Photos import failed") from None
 
         try:

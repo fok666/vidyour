@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ import pytest
 
 from app.services.media_probe import (
     MediaProbeResult,
+    _run_process,
     classify_media_extension,
     convert_image_to_jpeg,
     generate_thumbnail,
@@ -476,3 +478,169 @@ def test_pair_live_photos_skips_malformed_motion_duration_metadata():
     result = pair_live_photos([photo, video], filesystem_stub())
 
     assert result == [photo, video]
+
+
+def make_data_dir(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    return data_dir
+
+
+def test_resolve_safe_path_rejects_parent_traversal_from_real_data_dir(tmp_path):
+    data_dir = make_data_dir(tmp_path)
+
+    error = exception_from(lambda: resolve_safe_path(data_dir, "../etc/passwd"))
+
+    assert isinstance(error, ValueError)
+
+
+def test_resolve_safe_path_rejects_symlink_escaping_data_dir(tmp_path):
+    data_dir = make_data_dir(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "v.mp4").write_bytes(b"")
+    os.symlink(outside, data_dir / "link")
+
+    error = exception_from(lambda: resolve_safe_path(data_dir, "link/v.mp4"))
+
+    assert isinstance(error, ValueError)
+
+
+def test_resolve_safe_path_rejects_absolute_path_outside_data_dir(tmp_path):
+    data_dir = make_data_dir(tmp_path)
+
+    error = exception_from(lambda: resolve_safe_path(data_dir, "/etc/passwd"))
+
+    assert isinstance(error, ValueError)
+
+
+def test_resolve_safe_path_rejects_sibling_sharing_data_dir_name_prefix(tmp_path):
+    data_dir = make_data_dir(tmp_path)
+    sibling = tmp_path / "data-evil"
+    sibling.mkdir()
+    (sibling / "v.mp4").write_bytes(b"")
+
+    error = exception_from(
+        lambda: resolve_safe_path(data_dir, sibling / "v.mp4")
+    )
+
+    assert isinstance(error, ValueError)
+
+
+def test_resolve_safe_path_collapses_dot_dot_inside_data_dir_to_realpath(tmp_path):
+    data_dir = make_data_dir(tmp_path)
+    (data_dir / "assets").mkdir()
+    (data_dir / "assets" / "v.mp4").write_bytes(b"")
+
+    result = resolve_safe_path(data_dir, "assets/tmp/../v.mp4")
+
+    assert result == Path(os.path.realpath(data_dir / "assets" / "v.mp4"))
+
+
+def test_resolve_safe_path_returns_data_dir_itself_for_dot(tmp_path):
+    data_dir = make_data_dir(tmp_path)
+
+    result = resolve_safe_path(data_dir, ".")
+
+    assert result == Path(os.path.realpath(data_dir))
+
+
+def test_probe_media_refuses_to_run_ffprobe_without_data_dir():
+    runner = Mock(
+        return_value=SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({"format": {"duration": "1.0"}, "streams": []}),
+            stderr="",
+        )
+    )
+
+    error = exception_from(
+        lambda: probe_media(
+            "/virtual/data/assets/v.mp4",
+            kind="video",
+            data_dir=None,
+            process_runner=runner,
+            filesystem=filesystem_stub(),
+        )
+    )
+
+    assert (isinstance(error, ValueError), runner.called) == (True, False)
+
+
+def test_generate_thumbnail_refuses_to_run_ffmpeg_without_data_dir():
+    runner = Mock()
+
+    error = exception_from(
+        lambda: generate_thumbnail(
+            "/virtual/data/assets/v.mp4",
+            "/virtual/data/thumbs/v.jpg",
+            data_dir=None,
+            process_runner=runner,
+            filesystem=filesystem_stub(),
+        )
+    )
+
+    assert (isinstance(error, ValueError), runner.called) == (True, False)
+
+
+def test_convert_image_to_jpeg_refuses_to_run_ffmpeg_without_data_dir():
+    runner = Mock()
+
+    error = exception_from(
+        lambda: convert_image_to_jpeg(
+            "/virtual/data/assets/a.heic",
+            "/virtual/data/assets/a.jpg",
+            data_dir=None,
+            process_runner=runner,
+            image_module=image_module(),
+            filesystem=filesystem_stub(),
+        )
+    )
+
+    assert (isinstance(error, ValueError), runner.called) == (True, False)
+
+
+def test_run_process_refuses_option_like_value_after_input_flag():
+    runner = Mock()
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        "-filter_complex",
+        "/virtual/data/thumbs/v.jpg",
+    ]
+
+    error = exception_from(lambda: _run_process(runner, command))
+
+    assert (isinstance(error, ValueError), runner.called) == (True, False)
+
+
+@pytest.mark.parametrize("last", ["-evil.mp4", "assets/v.mp4"])
+def test_run_process_refuses_non_absolute_final_argument(last):
+    runner = Mock()
+    command = ["ffprobe", "-v", "error", "-of", "json", last]
+
+    error = exception_from(lambda: _run_process(runner, command))
+
+    assert (isinstance(error, ValueError), runner.called) == (True, False)
+
+
+def test_generate_thumbnail_passes_absolute_checked_paths_to_ffmpeg():
+    runner = Mock()
+
+    generate_thumbnail(
+        "assets/v.mp4",
+        "thumbs/v.jpg",
+        data_dir="/virtual/data",
+        timestamp_sec=1.0,
+        process_runner=runner,
+    )
+
+    command = runner.call_args.args[0] if runner.call_args else []
+    input_value = [
+        command[index + 1] for index, arg in enumerate(command) if arg == "-i"
+    ]
+    assert (input_value, command[-1] if command else None) == (
+        ["/virtual/data/assets/v.mp4"],
+        "/virtual/data/thumbs/v.jpg",
+    )

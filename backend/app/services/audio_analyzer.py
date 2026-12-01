@@ -150,11 +150,9 @@ def analyze_audio(
     data_dir: str | Path | None = None,
     process_runner: Callable[..., Any] | None = None,
 ) -> AudioAnalysisResult | None:
-    path = (
-        resolve_safe_path(data_dir, audio_path)
-        if data_dir is not None
-        else Path(audio_path).resolve()
-    )
+    if data_dir is None:
+        raise ValueError("data_dir is required for audio paths")
+    path = resolve_safe_path(data_dir, audio_path)
     runner = process_runner or subprocess.run
     decoded = runner(
         [

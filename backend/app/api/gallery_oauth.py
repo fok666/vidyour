@@ -1,6 +1,7 @@
 """Google Photos OAuth transaction store and router interfaces."""
 
 import json
+import re
 import secrets
 import threading
 import time
@@ -15,6 +16,7 @@ from fastapi.responses import HTMLResponse
 TRANSACTION_TTL_SECONDS = 600
 BROWSER_COOKIE_NAME = "browser_cookie"
 STATE_BYTES = 32
+_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 
 _REJECTION_HTML = "<!doctype html><html><body>Google Photos authorization failed.</body></html>"
 
@@ -125,7 +127,9 @@ def create_oauth_router(
         response: Response,
         browser_cookie: str | None = Cookie(default=None),
     ) -> dict[str, str]:
-        binding = browser_cookie or new_token()
+        binding = browser_cookie
+        if binding is None or _TOKEN_SHAPE.fullmatch(binding) is None:
+            binding = new_token()
         transaction = store.create(browser_cookie=binding, state=new_token())
         response.set_cookie(
             BROWSER_COOKIE_NAME,

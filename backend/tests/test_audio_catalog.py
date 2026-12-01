@@ -631,7 +631,7 @@ def test_freesound_search_filters_licenses_and_maps_preview_and_download():
 
     assert len(requests) == 1
     request = requests[0]
-    assert "freesound.org" in request.url.host
+    assert request.url.host == "freesound.org"
     assert "search" in request.url.path
     query = " ".join(
         value

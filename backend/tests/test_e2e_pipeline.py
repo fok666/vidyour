@@ -1066,10 +1066,45 @@ def test_gemini_rate_limit_fails_analysis_job_without_crashing_server(tmp_path):
 
         assert health.status_code == 200
         assert job["status"] == "failed"
-        assert "Gemini" in job["error"]
-        assert "429 RESOURCE_EXHAUSTED" in job["error"]
+        assert job["error"] == "Job failed"
+        assert "RESOURCE_EXHAUSTED" not in job["error"]
+        assert "Gemini" not in job["error"]
         assert provider.client.uploaded
         assert provider.client.deleted == ["remote-1"]
+    finally:
+        instance.close()
+
+
+class _LeakyAnalysisProvider:
+    def __init__(self, data_dir):
+        self.data_dir = data_dir
+
+    def analyze_project_media(
+        self, assets, bpm, allowed_lengths, ai_context, result_target
+    ):
+        raise RuntimeError(f"ffmpeg failed: {self.data_dir}/assets/x.mp4")
+
+
+def test_list_project_jobs_hides_provider_error_text_and_paths(tmp_path):
+    instance = Rig(tmp_path, ai_provider=_LeakyAnalysisProvider(tmp_path / "data"))
+    try:
+        with TestClient(instance.app, base_url="http://localhost") as client:
+            instance.client = client
+            project = _create_project(client)
+            started = client.post(f"/api/projects/{project['id']}/analyze")
+            assert started.status_code == 200
+            instance.job_manager.wait(started.json()["id"], timeout=10)
+            listed = client.get(f"/api/projects/{project['id']}/jobs")
+        assert listed.status_code == 200
+        jobs = listed.json()
+        analysis = [job for job in jobs if job["id"] == started.json()["id"]]
+        assert len(analysis) == 1
+        assert analysis[0]["status"] == "failed"
+        assert analysis[0]["error"] == "Job failed"
+        assert all(
+            str(instance.settings.data_dir) not in (job.get("error") or "")
+            for job in jobs
+        )
     finally:
         instance.close()
 
