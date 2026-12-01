@@ -5,7 +5,12 @@ from stat import S_IMODE
 import pytest
 
 import app.config as config
-from app.config import Settings, open_private_file
+from app.config import (
+    Settings,
+    copy_private_file,
+    ensure_private_directory,
+    open_private_file,
+)
 
 
 SETTING_ENV_VARS = (
@@ -184,7 +189,7 @@ def test_open_private_file_closes_descriptor_when_fchmod_fails(monkeypatch, tmp_
     monkeypatch.setattr(config.os, "fchmod", fail_fchmod)
 
     with pytest.raises(PermissionError, match="cannot set private file permissions"):
-        with open_private_file(target):
+        with open_private_file(target, root=tmp_path):
             pytest.fail("the file stream must not be yielded when fchmod fails")
 
     assert len(opened) == 1
@@ -205,7 +210,7 @@ def test_open_private_file_works_without_o_nofollow(monkeypatch, tmp_path):
     monkeypatch.setattr(config.os, "open", recording_open)
     target = tmp_path / "private.bin"
 
-    with open_private_file(target) as stream:
+    with open_private_file(target, root=tmp_path) as stream:
         stream.write(b"private data")
 
     assert opened_flags == [os.O_WRONLY | os.O_CREAT | os.O_TRUNC]
@@ -235,3 +240,203 @@ def test_ensure_data_dirs_uses_injected_mkdir_for_subdirectories(
         for _directory, kwargs in calls
     )
     assert all(directory.is_dir() for directory in [data_dir, *expected_directories])
+
+
+def test_ensure_private_directory_creates_private_directory_inside_root(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+
+    ensure_private_directory(root / "a" / "b", root=root)
+
+    assert (root / "a" / "b").is_dir()
+    assert S_IMODE((root / "a" / "b").stat().st_mode) == 0o700
+
+
+def test_ensure_private_directory_rejects_parent_traversal_outside_root(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+
+    with pytest.raises(ValueError):
+        ensure_private_directory(root / ".." / "escape", root=root)
+
+    assert not (tmp_path / "escape").exists()
+
+
+def test_ensure_private_directory_rejects_symlink_escape_outside_root(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "link").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError):
+        ensure_private_directory(root / "link" / "sub", root=root)
+
+    assert not (outside / "sub").exists()
+
+
+def test_open_private_file_writes_private_file_inside_root(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+
+    with open_private_file(root / "tmp" / "f.bin", root=root) as stream:
+        stream.write(b"private")
+
+    target = root / "tmp" / "f.bin"
+    assert target.read_bytes() == b"private"
+    assert S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_open_private_file_rejects_parent_traversal_outside_root(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+
+    with pytest.raises(ValueError):
+        with open_private_file(root / ".." / "outside.bin", root=root) as stream:
+            stream.write(b"leak")
+
+    assert not (tmp_path / "outside.bin").exists()
+
+
+def test_open_private_file_rejects_parent_symlink_escape_outside_root(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "link").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError):
+        with open_private_file(root / "link" / "f.bin", root=root) as stream:
+            stream.write(b"leak")
+
+    assert not (outside / "f.bin").exists()
+
+
+def test_open_private_file_refuses_to_follow_final_symlink(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    other = root / "other.bin"
+    other.write_bytes(b"keep")
+    (root / "f.bin").symlink_to(other)
+
+    with pytest.raises(OSError):
+        with open_private_file(root / "f.bin", root=root) as stream:
+            stream.write(b"overwrite")
+
+    assert other.read_bytes() == b"keep"
+
+
+def test_copy_private_file_rejects_source_outside_root(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    (tmp_path / "src.bin").write_bytes(b"secret")
+
+    with pytest.raises(ValueError):
+        copy_private_file(tmp_path / "src.bin", root / "dst.bin", root=root)
+
+    assert not (root / "dst.bin").exists()
+
+
+def test_copy_private_file_copies_inside_root_with_private_mode(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    (root / "src.bin").write_bytes(b"payload")
+
+    copy_private_file(root / "src.bin", root / "assets" / "dst.bin", root=root)
+
+    target = root / "assets" / "dst.bin"
+    assert target.read_bytes() == b"payload"
+    assert S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_open_private_file_defaults_root_to_configured_data_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(config.settings, "data_dir", tmp_path / "data")
+
+    with pytest.raises(ValueError):
+        with open_private_file(tmp_path / "elsewhere.bin") as stream:
+            stream.write(b"leak")
+
+    assert not (tmp_path / "elsewhere.bin").exists()
+
+
+def test_ensure_data_dirs_uses_its_own_data_dir_not_global_setting(
+    monkeypatch, tmp_path
+):
+    clear_settings_env(monkeypatch)
+    monkeypatch.setattr(config.settings, "data_dir", tmp_path / "global")
+    data_dir = tmp_path / "data"
+    settings = Settings(data_dir=data_dir, _env_file=None)
+
+    settings.ensure_data_dirs()
+
+    directories = [data_dir] + [
+        data_dir / name for name in ("assets", "clips", "thumbs", "renders", "tmp")
+    ]
+    assert all(directory.is_dir() for directory in directories)
+    assert all(S_IMODE(directory.stat().st_mode) == 0o700 for directory in directories)
+
+
+def test_ensure_private_directory_returns_resolved_path_for_symlinked_root(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "rootlink").symlink_to(data, target_is_directory=True)
+
+    result = ensure_private_directory(
+        tmp_path / "rootlink" / "a", root=tmp_path / "rootlink"
+    )
+
+    assert result == Path(os.path.realpath(data / "a"))
+    assert (data / "a").is_dir()
+    assert S_IMODE((data / "a").stat().st_mode) == 0o700
+
+
+def test_ensure_private_directory_rejects_sibling_sharing_root_name_prefix(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    sibling = tmp_path / "data-evil"
+    sibling.mkdir()
+
+    with pytest.raises(ValueError):
+        ensure_private_directory(sibling / "sub", root=root)
+
+    assert not (sibling / "sub").exists()
+
+
+def test_open_private_file_rejects_sibling_sharing_root_name_prefix(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    sibling = tmp_path / "data-evil"
+    sibling.mkdir()
+
+    # Match the file-level message: the nested ensure_private_directory guard would
+    # also reject the sibling parent, so the error text is what pins this guard.
+    with pytest.raises(ValueError, match=r"^file .+ is outside the allowed root"):
+        with open_private_file(sibling / "f.bin", root=root) as stream:
+            stream.write(b"leak")
+
+    assert not (sibling / "f.bin").exists()
+
+
+def test_copy_private_file_rejects_source_in_sibling_sharing_root_name_prefix(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    sibling = tmp_path / "data-evil"
+    sibling.mkdir()
+    (sibling / "src.bin").write_bytes(b"secret")
+
+    with pytest.raises(ValueError):
+        copy_private_file(sibling / "src.bin", root / "dst.bin", root=root)
+
+    assert not (root / "dst.bin").exists()
+
+
+def test_ensure_private_directory_tightens_existing_looser_directory(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    existing = root / "sub"
+    existing.mkdir()
+    os.chmod(existing, 0o755)
+
+    ensure_private_directory(existing, root=root)
+
+    assert S_IMODE(existing.stat().st_mode) == 0o700

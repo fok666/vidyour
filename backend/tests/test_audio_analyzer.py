@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from app.services.audio_analyzer import analyze_audio
+from app.services.audio_analyzer import AudioAnalyzer, analyze_audio
 
 
 DATA_DIR = Path("/virtual/data")
@@ -334,3 +334,47 @@ def test_path_traversal_is_rejected_before_starting_ffmpeg():
         )
 
     runner.assert_not_called()
+
+
+def test_missing_data_dir_is_rejected_before_starting_ffmpeg():
+    runner = decoder_for(np.array([], dtype=np.float32))
+
+    with pytest.raises(ValueError):
+        analyze_audio(DATA_DIR / "track.wav", data_dir=None, process_runner=runner)
+
+    runner.assert_not_called()
+
+
+def test_analyzer_without_data_dir_rejects_before_starting_ffmpeg():
+    runner = decoder_for(np.array([], dtype=np.float32))
+    analyzer = AudioAnalyzer(data_dir=None, process_runner=runner)
+
+    with pytest.raises(ValueError):
+        analyzer.analyze_audio(DATA_DIR / "track.wav")
+
+    runner.assert_not_called()
+
+
+def test_symlink_escaping_data_dir_is_rejected_before_starting_ffmpeg(tmp_path):
+    data_dir = tmp_path / "data"
+    outside = tmp_path / "outside"
+    data_dir.mkdir()
+    outside.mkdir()
+    (outside / "t.wav").write_bytes(b"")
+    (data_dir / "link").symlink_to(outside, target_is_directory=True)
+    runner = decoder_for(np.array([], dtype=np.float32))
+
+    with pytest.raises(ValueError):
+        analyze_audio("link/t.wav", data_dir=data_dir, process_runner=runner)
+
+    runner.assert_not_called()
+
+
+def test_contained_relative_path_is_passed_to_ffmpeg_as_absolute_input():
+    runner = decoder_for(np.array([], dtype=np.float32))
+
+    result = analyze_audio("assets/t.wav", data_dir="/virtual/data", process_runner=runner)
+
+    command = [str(arg) for arg in runner.call_args.args[0]]
+    assert result is None
+    assert command[command.index("-i") + 1] == "/virtual/data/assets/t.wav"

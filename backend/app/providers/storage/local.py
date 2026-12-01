@@ -38,8 +38,8 @@ class LocalStorageProvider:
         # A supplied copier usually targets a virtual/test filesystem; avoid
         # touching the host filesystem in that case.
         if self.copy_file is None:
-            ensure_private_directory(destination.parent)
-            copy_private_file(source, destination)
+            ensure_private_directory(destination.parent, root=self.data_dir)
+            copy_private_file(source, destination, root=self.data_dir)
         else:
             self.copy_file(source, destination)
         size_bytes = stat_file(destination).st_size

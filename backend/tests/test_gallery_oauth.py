@@ -18,6 +18,7 @@ Collaborator contracts pinned here (owned by this module, no shared conftest):
 import base64
 import json
 import queue
+import re
 import secrets
 import threading
 from http.cookies import SimpleCookie
@@ -468,3 +469,48 @@ def test_earlier_state_redeemed_after_later_state(settings, clock):
 
     assert response.status_code == 200
     assert provider.exchanged == ["code-A2", "code-A1"]
+
+
+# Behavior 14
+@pytest.mark.parametrize("sent", ["short", "A" * 42 + "!", "A" * 44])
+def test_malformed_browser_cookie_is_replaced_by_fresh_binding(settings, clock, sent):
+    app, _, store = build(settings, clock)
+    client = browser(app)
+    client.cookies.set("browser_cookie", sent)
+
+    state, response = start_auth(client)
+
+    _, morsel, _ = binding_cookie(response)
+    transaction = recorded(store, state)
+    assert morsel.value != sent
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", morsel.value)
+    assert transaction["browser_cookie"] == morsel.value
+
+
+# Behavior 2
+def test_well_formed_browser_cookie_is_kept(settings, clock):
+    app, _, store = build(settings, clock)
+    client = browser(app)
+    client.cookies.set("browser_cookie", "A" * 43)
+
+    state, response = start_auth(client)
+
+    _, morsel, _ = binding_cookie(response)
+    assert morsel.value == "A" * 43
+    assert recorded(store, state)["browser_cookie"] == "A" * 43
+
+
+# Behavior 3
+def test_malformed_cookie_from_auth_url_cannot_redeem_callback(settings, clock):
+    app, provider, _ = build(settings, clock)
+    client = browser(app)
+    client.cookies.set("browser_cookie", "short")
+    state, _ = start_auth(client)
+    baseline = baseline_rejection(app)
+
+    fresh = browser(app)
+    fresh.cookies.set("browser_cookie", "short")
+    response = callback(fresh, code="code-123", state=state)
+
+    assert_generic_rejection(response, baseline)
+    assert provider.exchanged == []

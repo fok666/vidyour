@@ -1,6 +1,7 @@
 """Media probing and local-upload utility signatures."""
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -36,14 +37,13 @@ class MediaProbeResult:
 
 
 def resolve_safe_path(data_dir: str | Path, relative_path: str | Path, filesystem: Any = None) -> Path:
-    root = Path(data_dir).resolve()
-    candidate = Path(relative_path)
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    candidate = candidate.resolve()
-    if not candidate.is_relative_to(root):
+    root = os.path.realpath(data_dir)
+    candidate = os.path.realpath(os.path.join(root, relative_path))
+    if candidate == root:
+        return Path(root)
+    if not candidate.startswith(root + os.sep):
         raise ValueError(f"Path escapes data directory: {relative_path}")
-    return candidate
+    return Path(candidate)
 
 
 def sanitize_filename(filename: str) -> str:
@@ -67,11 +67,16 @@ def classify_media_extension(filename: str) -> str:
 
 def _media_path(path: str | Path, data_dir: str | Path | None) -> Path:
     if data_dir is None:
-        return Path(path).resolve()
+        raise ValueError("data_dir is required for media paths")
     return resolve_safe_path(data_dir, path)
 
 
 def _run_process(process_runner: Callable[..., Any] | None, command: list[str]) -> Any:
+    for index, argument in enumerate(command[:-1]):
+        if argument == "-i" and not os.path.isabs(command[index + 1]):
+            raise ValueError(f"ffmpeg input path must be absolute: {command[index + 1]}")
+    if command and not os.path.isabs(command[-1]):
+        raise ValueError(f"Process path argument must be absolute: {command[-1]}")
     runner = process_runner or subprocess.run
     return runner(command, capture_output=True, text=True, check=True)
 

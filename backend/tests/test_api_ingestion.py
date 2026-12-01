@@ -2,6 +2,7 @@
 
 import io
 import json
+import logging
 import shutil
 import sqlite3
 import subprocess
@@ -1090,7 +1091,7 @@ def test_google_picker_sessions_and_async_import_use_real_provider_and_job_manag
     upstream = httpx.Client(transport=httpx.MockTransport(handler))
 
     def writer(path, content):
-        with open_private_file(path) as output:
+        with open_private_file(path, root=rig.settings.data_dir) as output:
             output.write(content)
 
     picker = GooglePhotosPickerProvider(
@@ -1330,6 +1331,65 @@ def test_google_photos_import_sanitizes_download_failure_and_cleans_job_tmp(
     assert "upstream response" not in job.error
     assert not rig.job_manager.tmp_dir(job.id).exists()
     assert rig.repository.list_media_assets(project["id"]) == []
+
+
+def test_google_photos_import_worker_failure_is_generic_but_logged_with_cause(
+    rig, client, caplog
+):
+    # R1: the job-facing error stays generic, while the original cause must be
+    # logged server-side at ERROR level with its traceback.
+    project = _project(client)
+    secret_detail = "boom /secret/path SECRET_DETAIL"
+
+    class FailingPicker:
+        def download_session_items(self, _session_id, _output_dir):
+            raise RuntimeError(secret_detail)
+
+    class CapturingJobManager:
+        worker = None
+
+        def tmp_dir(self, job_id):
+            return rig.job_manager.tmp_dir(job_id)
+
+        def submit(self, _project_id, _kind, worker):
+            self.worker = worker
+            return SimpleNamespace(model_dump=lambda: {"id": "job-1"})
+
+    manager = CapturingJobManager()
+    app = FastAPI()
+    mount_ingestion_routers(
+        app,
+        AppContext(
+            settings=rig.settings,
+            repository=rig.repository,
+            job_manager=manager,
+            gallery_provider=FailingPicker(),
+        ),
+    )
+
+    with TestClient(app) as test_client:
+        response = test_client.post(
+            f"/api/gallery/google/sessions/sess-1/import?project_id={project['id']}"
+        )
+    assert response.status_code == 200
+    assert manager.worker is not None
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(RuntimeError) as raised:
+            manager.worker(lambda *_args, **_kwargs: None, job_id="job-1")
+
+    assert type(raised.value) is RuntimeError
+    assert str(raised.value) == "Google Photos import failed"
+
+    logged = []
+    for record in caplog.records:
+        if record.name.startswith("app") and record.levelno >= logging.ERROR:
+            logged.append(record.getMessage())
+            if record.exc_info:
+                logged.append(logging.Formatter().formatException(record.exc_info))
+    assert any(secret_detail in text for text in logged), (
+        "original cause was not logged at ERROR level"
+    )
 
 
 def test_builtin_audio_search_import_persists_analyzed_asset_and_project_bpm(

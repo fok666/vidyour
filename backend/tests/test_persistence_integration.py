@@ -127,7 +127,7 @@ def test_failed_job_truncates_stderr_and_cleans_tmp(tmp_path: Path, db: Database
     finally:
         conn.close()
     assert status == "failed"
-    assert error == "\n".join(f"line {i}" for i in range(11, 31))
+    assert error == "Job failed"
     assert final is not None and final.status == "failed" and final.error == error
 
 

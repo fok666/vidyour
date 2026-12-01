@@ -143,7 +143,9 @@ def test_real_ffmpeg_thumbnail_is_a_jpeg(tmp_path, media_tools):
     thumbnail = thumbs / "v.jpg"
     make_video(video, 2.0)
 
-    output = generate_thumbnail(video, thumbnail, timestamp_sec=0.5)
+    output = generate_thumbnail(
+        video, thumbnail, data_dir=tmp_path, timestamp_sec=0.5
+    )
 
     assert output == thumbnail
     assert thumbnail.is_file()
