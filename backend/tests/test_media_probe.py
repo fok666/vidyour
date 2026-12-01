@@ -644,3 +644,13 @@ def test_generate_thumbnail_passes_absolute_checked_paths_to_ffmpeg():
         ["/virtual/data/assets/v.mp4"],
         "/virtual/data/thumbs/v.jpg",
     )
+
+
+@pytest.mark.parametrize("executable", ["sh", "/bin/sh", "ffmpeg; rm -rf /", "/virtual/data/ffmpeg"])
+def test_run_process_refuses_executables_other_than_ffmpeg_and_ffprobe(executable):
+    runner = Mock()
+    command = [executable, "-c", "/virtual/data/assets/v.mp4"]
+
+    error = exception_from(lambda: _run_process(runner, command))
+
+    assert (isinstance(error, ValueError), runner.called) == (True, False)
