@@ -968,30 +968,6 @@ def _showinfo(frames: list[tuple[float, int, float]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _showinfo_with_activity(frames: list[tuple[float, int, float, float]]) -> str:
-    lines = []
-    for pts_time, mean_y, stdev_y, activity in frames:
-        lines.extend(_showinfo([(pts_time, mean_y, stdev_y)]).splitlines())
-        lines.append(f"[Parsed_metadata_2 @ 0x7f8b1c004a00] lavfi.signalstats.YDIF={activity}")
-    return "\n".join(lines) + "\n"
-
-
-def _showinfo_with_signalstats(
-    frames: list[tuple[float, int, float, float, float]],
-) -> str:
-    lines = []
-    for pts_time, mean_y, stdev_y, signal_luminance, activity in frames:
-        lines.extend(_showinfo([(pts_time, mean_y, stdev_y)]).splitlines())
-        lines.append(
-            f"[Parsed_metadata_2 @ 0x7f8b1c004a00] "
-            f"lavfi.signalstats.YAVG={signal_luminance:g}"
-        )
-        lines.append(
-            f"[Parsed_metadata_2 @ 0x7f8b1c004a00] lavfi.signalstats.YDIF={activity:g}"
-        )
-    return "\n".join(lines) + "\n"
-
-
 def _heuristic(stderr_by_name: dict[str, str]) -> tuple[HeuristicFallbackProvider, FakeFfmpegRunner]:
     filesystem = FakeFilesystem(files={Path("assets") / name: b"x" for name in stderr_by_name})
     runner = FakeFfmpegRunner(filesystem, stderr_by_name=stderr_by_name)
@@ -1011,121 +987,6 @@ def _resolve_sequence_asset(entry: Any, moments: list[AIMoment]) -> str:
             if key in entry:
                 return moments[int(entry[key])].asset_id
     raise AssertionError(f"unrecognized suggested_sequence entry {entry!r}")
-
-
-def test_heuristic_high_energy_uses_only_2_or_4_beat_lengths() -> None:
-    # GIVEN videos whose luminance, contrast, and activity make the middle
-    # scene-change candidate uniquely highest-energy, plus one photo
-    provider, _ = _heuristic(
-        {
-            "run.mp4": _showinfo_with_activity(
-                [(0.0, 10, 5.0, 1.0), (2.1, 20, 10.0, 10.0), (5.3, 100, 30.0, 90.0), (8.0, 110, 20.0, 20.0)]
-            ),
-            "jump.mp4": _showinfo_with_activity(
-                [(0.0, 30, 4.0, 1.0), (3.4, 40, 8.0, 5.0), (6.9, 130, 25.0, 80.0), (9.2, 150, 18.0, 15.0)]
-            ),
-        }
-    )
-    assets = [
-        _asset("vid-a", "run.mp4"),
-        _asset("vid-b", "jump.mp4"),
-        _asset("pho-c", "still.jpg", "photo"),
-    ]
-    # WHEN
-    result = provider.analyze_project_media(
-        assets, bpm=120.0, allowed_beat_lengths=[2, 4, 8, 16], ai_context="", result_target="high_energy"
-    )
-    # THEN
-    assert isinstance(result, AIAnalysisResult)
-    assert result.moments, "no moments returned"
-    assert all(m.beat_length in (2, 4) for m in result.moments), [m.beat_length for m in result.moments]
-    assert {m.asset_id: m.start_sec for m in result.moments} == {
-        "vid-a": 5.3,
-        "vid-b": 6.9,
-        "pho-c": 0.0,
-    }
-
-
-def test_heuristic_high_energy_zero_features_selects_first_candidate() -> None:
-    # GIVEN multiple frames with no luminance change, contrast, or activity
-    provider, _ = _heuristic(
-        {
-            "still.mp4": _showinfo_with_activity(
-                [(0.0, 0, 0.0, 0.0), (1.5, 0, 0.0, 0.0), (3.0, 0, 0.0, 0.0)]
-            ),
-        }
-    )
-    assets = [_asset("vid-zero", "still.mp4")]
-    # WHEN analyzed through the public provider method
-    result = provider.analyze_project_media(
-        assets, bpm=120.0, allowed_beat_lengths=[2, 4], ai_context="", result_target="high_energy"
-    )
-    # THEN all three zero-denominator fallbacks yield a valid, deterministic result
-    assert isinstance(result, AIAnalysisResult)
-    assert len(result.moments) == 1
-    assert result.moments[0].asset_id == "vid-zero"
-    assert result.moments[0].start_sec == 1.5
-
-
-def test_heuristic_does_not_clamp_moment_for_zero_duration_asset() -> None:
-    # GIVEN a video whose probed duration is zero and no parsed scene frames
-    provider, _ = _heuristic({"zero-duration.mp4": ""})
-    asset = _asset("vid-zero-duration", "zero-duration.mp4", duration_sec=0.0)
-    # WHEN analyzed with a two-beat moment at 120 BPM
-    result = provider.analyze_project_media(
-        [asset], bpm=120.0, allowed_beat_lengths=[2], ai_context="", result_target="high_energy"
-    )
-    # THEN the falsy duration skips clamping, preserving the computed 1-second end
-    assert isinstance(result, AIAnalysisResult)
-    assert result.moments[0].asset_id == "vid-zero-duration"
-    assert result.moments[0].beat_length == 2
-    assert result.moments[0].end_sec == 1.0
-    assert result.moments[0].end_sec > asset.duration_sec
-
-
-def test_heuristic_high_energy_retains_single_frame_candidate() -> None:
-    # GIVEN a video with one parsed scene-change frame
-    provider, _ = _heuristic({"single.mp4": _showinfo([(3.25, 80, 20.0)])})
-    assets = [_asset("vid-single", "single.mp4")]
-    # WHEN high-energy analysis selects from its candidates
-    result = provider.analyze_project_media(
-        assets, bpm=120.0, allowed_beat_lengths=[2, 4], ai_context="", result_target="high_energy"
-    )
-    # THEN the sole candidate is retained and selected
-    assert isinstance(result, AIAnalysisResult)
-    assert len(result.moments) == 1
-    assert result.moments[0].asset_id == "vid-single"
-    assert result.moments[0].start_sec == 3.25
-
-
-@pytest.mark.parametrize(
-    ("signal_luminance", "activity", "expected_start"),
-    [
-        # Showinfo's mean is flat; the YAVG metadata change identifies 2.0s.
-        ([20, 20, 180, 180], [10, 10, 10, 10], 2.0),
-        # YAVG and showinfo's mean are flat; YDIF metadata identifies 2.0s.
-        ([20, 20, 20, 20], [10, 10, 100, 10], 2.0),
-    ],
-)
-def test_heuristic_high_energy_uses_signalstats_luminance_and_activity(
-    signal_luminance: list[int], activity: list[int], expected_start: float
-) -> None:
-    # GIVEN signalstats metadata where each case makes one parsed feature
-    # uniquely select the 2.0s scene over the other candidates.
-    frames = [
-        (float(index), 50, 10.0, yavg, ydif)
-        for index, (yavg, ydif) in enumerate(zip(signal_luminance, activity))
-    ]
-    provider, _ = _heuristic({"signalstats.mp4": _showinfo_with_signalstats(frames)})
-    assets = [_asset("vid-signalstats", "signalstats.mp4")]
-    # WHEN high-energy selection analyzes the metadata-backed frames
-    result = provider.analyze_project_media(
-        assets, bpm=120.0, allowed_beat_lengths=[2, 4], ai_context="", result_target="high_energy"
-    )
-    # THEN selection follows YAVG luminance changes and YDIF activity, not
-    # showinfo's intentionally flat mean/contrast values.
-    assert isinstance(result, AIAnalysisResult)
-    assert result.moments[0].start_sec == expected_start
 
 
 def test_heuristic_seamless_flow_suggests_crossfade_effect() -> None:
@@ -1168,24 +1029,6 @@ def test_heuristic_perfect_loop_places_most_similar_clips_first_and_last() -> No
     last = _resolve_sequence_asset(result.suggested_sequence[-1], result.moments)
     assert {first, last} == {"clip-0", "clip-2"}
     assert result.suggested_sequence[1:-1] == ["clip-1"]
-
-
-def test_heuristic_high_energy_handles_video_with_no_parsed_frames() -> None:
-    # GIVEN a video whose ffmpeg output contains no parsed scene frames
-    provider, runner = _heuristic({"empty.mp4": ""})
-    assets = [_asset("vid-empty", "empty.mp4")]
-    # WHEN high-energy analysis receives the empty frame list
-    result = provider.analyze_project_media(
-        assets, bpm=120.0, allowed_beat_lengths=[2, 4], ai_context="", result_target="high_energy"
-    )
-    # THEN it returns the default-timed moment rather than failing to select a frame
-    assert isinstance(result, AIAnalysisResult)
-    assert len(runner.calls) == 1
-    assert len(result.moments) == 1
-    assert result.moments[0].asset_id == "vid-empty"
-    assert result.moments[0].start_sec == 0.0
-    assert result.moments[0].end_sec == 1.0
-    assert result.suggested_sequence == ["vid-empty"]
 
 
 def test_heuristic_perfect_loop_preserves_order_with_fewer_than_two_video_signatures() -> None:

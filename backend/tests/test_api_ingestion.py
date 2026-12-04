@@ -179,7 +179,7 @@ def test_capabilities_and_project_crud_use_context_and_real_sqlite(client):
 
     created = _project(client)
     assert created["name"] == "Trip"
-    assert created["bpm"] == 120.0
+    assert created["bpm"] is None
     assert created["resolution_w"] == 1280
     assert created["resolution_h"] == 720
     assert created["result_target"] == "seamless_flow"

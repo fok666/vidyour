@@ -704,3 +704,74 @@ describe('useStudioStore API-backed settings', () => {
     expect(useStudioStore.getState().googlePhotosStatus).toEqual(googlePhotosStatus);
   });
 });
+
+describe('useStudioStore with a project that has no BPM', () => {
+  it('sizes a part clip from its source span when the project BPM is null', () => {
+    // GIVEN a project with no BPM and a visual part of 'walk.mp4' spanning 1.0 to 3.0 seconds
+    seed(makeComposition(), { project: makeProject({ bpm: null }) });
+    const visualPart: DetectedPart = {
+      id: 'part-null-bpm',
+      project_id: 'p1',
+      asset_id: 'asset-v',
+      part_type: 'visual_clip',
+      start_sec: 1.0,
+      end_sec: 3.0,
+      beat_length: 4,
+      label: 'walk',
+      score: 0.9,
+      ai_reason: 'steady walk',
+      suggested_effect: 'none',
+    };
+
+    // WHEN
+    useStudioStore.getState().addPartToTimeline(visualPart);
+
+    // THEN the new V1 clip lasts end_sec - start_sec and starts at the part's source start
+    expect(videoClips()[0]).toMatchObject({
+      part_id: 'part-null-bpm',
+      duration_sec: 2.0,
+      trim_start_sec: 1.0,
+    });
+  });
+
+  it('sizes a part clip from its source span when the part beat_length is null', () => {
+    // GIVEN a 120 BPM project and a visual part with a null beat_length spanning 1.0 to 3.5 seconds
+    seed(makeComposition());
+    const visualPart: DetectedPart = {
+      id: 'part-null-beat-length',
+      project_id: 'p1',
+      asset_id: 'asset-v',
+      part_type: 'visual_clip',
+      start_sec: 1.0,
+      end_sec: 3.5,
+      beat_length: null,
+      label: 'heuristic span',
+      score: 0.9,
+      ai_reason: 'no beat length',
+      suggested_effect: 'none',
+    };
+
+    // WHEN
+    useStudioStore.getState().addPartToTimeline(visualPart);
+
+    // THEN the new V1 clip lasts end_sec - start_sec and starts at the part's source start
+    expect(videoClips()[0]).toMatchObject({
+      part_id: 'part-null-beat-length',
+      duration_sec: 2.5,
+      trim_start_sec: 1.0,
+    });
+  });
+
+  it('does not snap a moved clip to the beat grid when the project BPM is null', () => {
+    // GIVEN a project with no BPM, beat snapping enabled, and a V1 clip at 0.0 seconds
+    seed(makeComposition({ video_clips: [makeVisualClip({ start_sec: 0 })] }), {
+      project: makeProject({ bpm: null }),
+    });
+
+    // WHEN
+    useStudioStore.getState().moveClip('v1', 1.23);
+
+    // THEN the clip keeps the exact requested start instead of snapping to a 120 BPM beat
+    expect(clipById('v1')?.start_sec).toBe(1.23);
+  });
+});

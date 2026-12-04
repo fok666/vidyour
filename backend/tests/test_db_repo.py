@@ -23,8 +23,9 @@ from app.models import (
 
 SCHEMA_COLUMNS = {
     "projects": [
-        "id", "name", "bpm", "beat_offset_sec", "resolution_w", "resolution_h", "fps",
-        "ai_context", "result_target", "suggested_sequence_json", "created_at", "updated_at",
+        "id", "name", "bpm", "bpm_manual", "bpm_asset_id", "beat_offset_sec", "resolution_w",
+        "resolution_h", "fps", "ai_context", "result_target", "suggested_sequence_json",
+        "created_at", "updated_at",
     ],
     "media_assets": [
         "id", "project_id", "kind", "source", "filename", "local_path", "still_path",
@@ -243,7 +244,8 @@ def make_db(conn, clock=CLOCK, new_id="proj-1"):
 
 def project_row(**over):
     row = {
-        "id": "proj-1", "name": "Road Trip", "bpm": 120.0, "beat_offset_sec": 0.0,
+        "id": "proj-1", "name": "Road Trip", "bpm": None, "bpm_manual": 0,
+        "bpm_asset_id": None, "beat_offset_sec": 0.0,
         "resolution_w": 1280, "resolution_h": 720, "fps": 30, "ai_context": "",
         "result_target": "seamless_flow", "suggested_sequence_json": "[]",
         "created_at": CLOCK, "updated_at": CLOCK,
@@ -321,7 +323,9 @@ EXPECTED_TABLE_INFO = {
     "projects": [
         ("id", "TEXT", 1, None, 1),
         ("name", "TEXT", 1, None, 0),
-        ("bpm", "REAL", 1, "120.0", 0),
+        ("bpm", "REAL", 0, None, 0),
+        ("bpm_manual", "INTEGER", 1, "0", 0),
+        ("bpm_asset_id", "TEXT", 0, None, 0),
         ("beat_offset_sec", "REAL", 1, "0.0", 0),
         ("resolution_w", "INTEGER", 1, "1280", 0),
         ("resolution_h", "INTEGER", 1, "720", 0),
@@ -358,7 +362,7 @@ EXPECTED_TABLE_INFO = {
         ("part_type", "TEXT", 1, None, 0),
         ("start_sec", "REAL", 1, None, 0),
         ("end_sec", "REAL", 1, None, 0),
-        ("beat_length", "REAL", 1, None, 0),
+        ("beat_length", "REAL", 0, None, 0),
         ("label", "TEXT", 1, None, 0),
         ("score", "REAL", 1, None, 0),
         ("ai_reason", "TEXT", 1, "''", 0),
@@ -449,9 +453,10 @@ def test_create_project_inserts_row_and_returns_project_with_defaults():
     # THEN
     assert isinstance(project, Project)
     assert (
-        project.id, project.name, project.bpm, project.resolution_w,
-        project.resolution_h, project.fps, project.result_target, project.created_at,
-    ) == ("proj-1", "Road Trip", 120.0, 1280, 720, 30, "seamless_flow", CLOCK)
+        project.id, project.name, project.bpm, project.bpm_manual, project.bpm_asset_id,
+        project.resolution_w, project.resolution_h, project.fps, project.result_target,
+        project.created_at,
+    ) == ("proj-1", "Road Trip", None, False, None, 1280, 720, 30, "seamless_flow", CLOCK)
     inserts = conn.find("insert", "projects")
     assert len(inserts) == 1
     values = written_values(*inserts[0])

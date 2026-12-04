@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TopToolbar } from '../components/TopToolbar';
@@ -224,28 +224,31 @@ describe('TopToolbar', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ bpm: 132 });
   });
 
-  it('keeps the optimistic BPM update and reports a failed persistence request', async () => {
-    // GIVEN
+  it('reverts a failed BPM save to the last accepted value and shows the error message', async () => {
+    // GIVEN a stored 124 BPM project and a PATCH that the server refuses with 422
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'BPM must be between 30 and 300' }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     render(<TopToolbar />);
     const bpmInput = screen.getByLabelText(/bpm/i) as HTMLInputElement;
-    const fetchMock = vi.mocked(globalThis.fetch);
-    fetchMock.mockRejectedValueOnce(new Error('offline'));
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    // WHEN
+    // WHEN the user commits 132 BPM
     fireEvent.change(bpmInput, { target: { value: '132' } });
     fireEvent.blur(bpmInput);
 
-    // THEN
+    // THEN the input and the store go back to 124 and the server message is visible
     await waitFor(() => {
-      expect(bpmInput.value).toBe('132');
-      expect(useStudioStore.getState().project?.bpm).toBe(132);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(consoleError).toHaveBeenCalledWith(
-        'Failed to update project',
-        expect.objectContaining({ message: 'offline' }),
-      );
+      expect(bpmInput.value).toBe('124');
+      expect(useStudioStore.getState().project?.bpm).toBe(124);
+      expect(screen.getByText('BPM must be between 30 and 300')).toBeTruthy();
+      expect(consoleError).toHaveBeenCalledWith('Failed to update project', expect.anything());
     });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(String(url)).toContain('/projects/p1');
     expect(init?.method).toBe('PATCH');
@@ -279,5 +282,78 @@ describe('TopToolbar', () => {
 
     // THEN
     expect(onOpenExport).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows an empty BPM input while the project BPM is null', () => {
+    // GIVEN a store project whose bpm is null
+    useStudioStore.setState({ project: makeProject({ bpm: null }) });
+
+    // WHEN
+    render(<TopToolbar />);
+
+    // THEN
+    const bpmInput = screen.getByLabelText(/bpm/i) as HTMLInputElement;
+    expect(bpmInput.value).toBe('');
+  });
+
+  it('reverts a refused BPM to the last accepted value and shows the server message', async () => {
+    // GIVEN a stored 110.2 BPM project and a PATCH that answers 422 with the server's detail
+    useStudioStore.setState({ project: makeProject({ bpm: 110.2 }) });
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'BPM must be between 30 and 300' }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<TopToolbar />);
+    const bpmInput = screen.getByLabelText(/bpm/i) as HTMLInputElement;
+
+    // WHEN the user commits 29.9 BPM
+    fireEvent.change(bpmInput, { target: { value: '29.9' } });
+    fireEvent.blur(bpmInput);
+
+    // THEN the input and the store go back to 110.2 and the server message is visible
+    await waitFor(() => {
+      expect(bpmInput.value).toBe('110.2');
+      expect(useStudioStore.getState().project?.bpm).toBe(110.2);
+      expect(screen.getByText('BPM must be between 30 and 300')).toBeTruthy();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the refusal message on the next accepted BPM commit', async () => {
+    // GIVEN a stored 110.2 BPM project whose first PATCH is refused and the next one accepted
+    useStudioStore.setState({ project: makeProject({ bpm: 110.2 }) });
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'BPM must be between 30 and 300' }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<TopToolbar />);
+    const bpmInput = screen.getByLabelText(/bpm/i) as HTMLInputElement;
+    fireEvent.change(bpmInput, { target: { value: '29.9' } });
+    fireEvent.blur(bpmInput);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    // let the refused PATCH settle before the next commit
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // WHEN the user commits 120 BPM and the server accepts it
+    fireEvent.change(bpmInput, { target: { value: '120' } });
+    fireEvent.blur(bpmInput);
+
+    // THEN the message is gone and the store holds 120
+    await waitFor(() => {
+      expect(useStudioStore.getState().project?.bpm).toBe(120);
+    });
+    expect(screen.queryByText('BPM must be between 30 and 300')).toBeNull();
   });
 });

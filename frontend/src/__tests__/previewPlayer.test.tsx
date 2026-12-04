@@ -728,4 +728,20 @@ describe('PreviewPlayer', () => {
       screen.getByRole('button', { name: /loop/i }).getAttribute('aria-pressed'),
     ).toBe('true');
   });
+
+  it('leaves the Bar:Beat readout empty while the project BPM is null', () => {
+    // GIVEN a null-BPM project and a 2.0 s V1 clip with the playhead at 1.0 s
+    const project = makeProject({ bpm: null });
+    const composition = makeComposition({
+      video_clips: [makeVisualClip({ duration_sec: 2 })],
+    });
+    seedStore(project, composition, [makeAsset()], 1);
+
+    // WHEN
+    render(<PreviewPlayer project={project} composition={composition} {...playerProps()} />);
+
+    // THEN the timecode stays and the Bar:Beat readout is empty
+    expect(screen.getByTestId('timecode').textContent).toBe('00:01.00');
+    expect(screen.getByTestId('bar-beat').textContent).toBe('');
+  });
 });

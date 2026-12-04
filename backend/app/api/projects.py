@@ -6,6 +6,19 @@ from fastapi import APIRouter, HTTPException, Response
 
 from app.api import AppContext, context_value
 
+BPM_MIN = 30
+BPM_MAX = 300
+SERVER_OWNED_PROJECT_KEYS = frozenset({"bpm_manual", "bpm_asset_id"})
+
+
+def _is_accepted_bpm(value: Any) -> bool:
+    """A JSON number in range; bools are excluded because they are ints in Python."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and BPM_MIN <= value <= BPM_MAX
+    )
+
 
 def create_projects_router(
     repository: Any = None,
@@ -42,8 +55,14 @@ def create_projects_router(
     def update_project(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if repo is None:
             raise HTTPException(status_code=503, detail="Project repository unavailable")
+        fields = {k: v for k, v in payload.items() if k not in SERVER_OWNED_PROJECT_KEYS}
+        if "bpm" in fields:
+            if not _is_accepted_bpm(fields["bpm"]):
+                raise HTTPException(status_code=422, detail="BPM must be between 30 and 300")
+            fields["bpm"] = float(fields["bpm"])
+            fields["bpm_manual"] = True
         try:
-            project = repo.update_project(project_id, **payload)
+            project = repo.update_project(project_id, **fields)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Invalid project update") from exc
         if project is None:

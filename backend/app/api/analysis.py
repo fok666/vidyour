@@ -17,7 +17,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _relative_asset(asset: Any, data_dir: Path) -> Any:
+def _rooted_asset(asset: Any, data_dir: Path) -> Any:
     """Give path-based providers an absolute, still-rooted asset path."""
     return asset.model_copy(
         update={"local_path": str(resolve_safe_path(data_dir, asset.local_path))}
@@ -79,10 +79,12 @@ def run_analysis(
     ]
     audio_assets = [asset for asset in assets if asset.kind == "audio"]
     ai_provider = providers or select_ai_provider(app_settings)
-    allowed_lengths = compute_allowed_beat_lengths(project.bpm)
+    allowed_lengths = (
+        compute_allowed_beat_lengths(project.bpm) if project.bpm is not None else []
+    )
     progress(10, "Analyzing project media")
     result = ai_provider.analyze_project_media(
-        [_relative_asset(asset, Path(data_dir)) for asset in visual_assets],
+        [_rooted_asset(asset, Path(data_dir)) for asset in visual_assets],
         project.bpm,
         allowed_lengths,
         project.ai_context,
@@ -95,17 +97,17 @@ def run_analysis(
         repository.delete_detected_part(previous.id)
 
     visual_parts = []
-    moments = {moment.asset_id: moment for moment in result.moments}
+    moments_by_asset: dict[str, list[Any]] = {}
+    for moment in result.moments:
+        moments_by_asset.setdefault(moment.asset_id, []).append(moment)
     for asset in visual_assets:
-        moment = moments.get(asset.id)
-        if moment is None:
-            continue
-        part = scene_extractor.extract_visual_part(
-            asset, moment, project.bpm, data_dir=data_dir
-        )
-        if part is not None:
-            repository.create_detected_part(part)
-            visual_parts.append(part)
+        for moment in moments_by_asset.get(asset.id, []):
+            part = scene_extractor.extract_visual_part(
+                asset, moment, project.bpm, data_dir=data_dir
+            )
+            if part is not None:
+                repository.create_detected_part(part)
+                visual_parts.append(part)
 
     audio_parts = []
     for asset in audio_assets:
@@ -181,10 +183,11 @@ def create_analysis_router(
             raise HTTPException(status_code=503, detail="Parts are unavailable")
         if repository.get_project(project_id) is None:
             raise HTTPException(status_code=404, detail="Project not found")
-        return [
-            part.model_dump()
-            for part in repository.list_detected_parts(project_id)
-        ]
+        parts = sorted(
+            repository.list_detected_parts(project_id),
+            key=lambda part: (-part.score, part.start_sec),
+        )
+        return [part.model_dump() for part in parts]
 
     @api.delete("/parts/{part_id}", status_code=204)
     def delete_part(part_id: str) -> Response:

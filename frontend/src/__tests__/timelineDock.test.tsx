@@ -382,4 +382,36 @@ describe('TimelineDock', () => {
       [],
     );
   });
+
+  it('draws no beat ticks on the ruler while the project BPM is null', () => {
+    // GIVEN a store project whose bpm is null with one V1 clip
+    const project = makeProject({ bpm: null });
+    const composition = makeComposition({ video_clips: [makeVisualClip({ duration_sec: 4 })] });
+    seed(project, composition);
+
+    // WHEN
+    renderDock(project, composition);
+
+    // THEN
+    const ruler = screen.getByTestId('timeline-ruler');
+    expect(ruler.querySelectorAll('.timeline-dock__tick')).toHaveLength(0);
+  });
+
+  it('trims a clip without snapping while the project BPM is null', () => {
+    // GIVEN a store project whose bpm is null, snap 'beat', 100 px/s and a V1 clip from 0.0 to 2.0 s
+    const project = makeProject({ bpm: null });
+    const composition = makeComposition({
+      snap_subdivision: 'beat',
+      video_clips: [makeVisualClip({ start_sec: 0, duration_sec: 2 })],
+    });
+    seed(project, composition);
+    renderDock(project, composition);
+
+    // WHEN the right trim handle is dragged 37 px to the right
+    drag(screen.getByTestId('trim-right-v1'), 37);
+
+    // THEN the clip lasts 2.37 s, unsnapped
+    const clip = useStudioStore.getState().composition?.video_clips[0];
+    expect(clip?.duration_sec).toBeCloseTo(2.37, 6);
+  });
 });

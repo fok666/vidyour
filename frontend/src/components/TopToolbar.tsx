@@ -56,6 +56,7 @@ export function TopToolbar(props: TopToolbarProps = {}) {
   const project = props.project !== undefined ? props.project : storeProject;
 
   const [bpmDraft, setBpmDraft] = useState<string>(formatBpm(project));
+  const [bpmError, setBpmError] = useState<string | null>(null);
 
   useEffect(() => {
     setBpmDraft(formatBpm(project));
@@ -72,6 +73,12 @@ export function TopToolbar(props: TopToolbarProps = {}) {
       if (updated && latest && latest.id === updated.id) setProject(updated);
     } catch (error) {
       console.error('Failed to update project', error);
+      if ('bpm' in changes && current && current.id === project.id) {
+        // Revert a refused BPM to the last accepted value and show the server's message.
+        const latest = useStudioStore.getState().project;
+        if (latest && latest.id === project.id) setProject({ ...latest, bpm: current.bpm });
+        setBpmError(error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
@@ -82,6 +89,7 @@ export function TopToolbar(props: TopToolbarProps = {}) {
       setBpmDraft(formatBpm(project));
       return;
     }
+    setBpmError(null);
     if (bpm === project.bpm) return;
     onBpmChange?.(bpm);
     void persist({ bpm });
@@ -139,6 +147,7 @@ export function TopToolbar(props: TopToolbarProps = {}) {
             onBlur={commitBpm}
             onKeyDown={handleBpmKeyDown}
           />
+          {bpmError && <span className="top-toolbar__error" role="alert">{bpmError}</span>}
         </label>
 
         <label className="top-toolbar__field">

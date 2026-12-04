@@ -207,7 +207,7 @@ export default function App() {
           <PreviewPlayer />
           <ClipInspector
             clip={selectedClip}
-            bpm={project?.bpm ?? 120}
+            bpm={project?.bpm ?? null}
             onChange={handleCompositionChange}
           />
           <TimelineDock />

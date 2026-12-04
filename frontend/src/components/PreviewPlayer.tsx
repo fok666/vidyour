@@ -176,7 +176,7 @@ export function PreviewPlayer(props: PreviewPlayerProps = {}): JSX.Element {
 
   const project = props.project !== undefined ? props.project : storeProject;
   const composition = props.composition !== undefined ? props.composition : storeComposition;
-  const bpm = project?.bpm ?? 120;
+  const bpm = project?.bpm ?? null;
   const beatOffset = project?.beat_offset_sec ?? 0;
   const totalSec = compositionDuration(composition);
 
@@ -458,7 +458,7 @@ export function PreviewPlayer(props: PreviewPlayerProps = {}): JSX.Element {
         </span>
         <span className="font-mono text-xs text-neutral-400">/ {formatTimecode(totalSec)}</span>
         <span className="font-mono text-sm" data-testid="bar-beat" title="Bar:Beat">
-          {formatBarBeat(playheadSec, bpm, beatOffset)}
+          {bpm === null ? '' : formatBarBeat(playheadSec, bpm, beatOffset)}
         </span>
         <button
           type="button"

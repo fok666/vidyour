@@ -11,7 +11,7 @@ import { beatsToSeconds, clampFadeDurations, secondsToBeats } from '../utils/bpm
 
 export interface ClipInspectorProps {
   clip?: TimelineAudioClip | TimelineVisualClip | null;
-  bpm?: number;
+  bpm?: number | null;
   onChange?: (changes: Partial<TimelineAudioClip | TimelineVisualClip>) => void;
 }
 
@@ -63,7 +63,9 @@ export function ClipInspector({ clip = null, bpm = 120, onChange }: ClipInspecto
   }
 
   const emit = (changes: Partial<TimelineAudioClip | TimelineVisualClip>) => onChange?.(changes);
-  const safeBpm = bpm > 0 ? bpm : 120;
+  // A null BPM means no beat grid: the beat-based controls are left out.
+  const showBeats = bpm !== null;
+  const safeBpm = bpm != null && bpm > 0 ? bpm : 120;
   const visual = isVisualClip(clip) ? clip : null;
   const startBeat = round(secondsToBeats(clip.start_sec, safeBpm));
 
@@ -116,10 +118,12 @@ export function ClipInspector({ clip = null, bpm = 120, onChange }: ClipInspecto
           Start (sec)
           <input type="number" min={0} step={0.01} value={round(clip.start_sec)} onChange={handleStartSec} />
         </label>
-        <label>
-          Start Beat
-          <input type="number" min={0} step={1} value={startBeat} onChange={handleStartBeat} />
-        </label>
+        {showBeats && (
+          <label>
+            Start Beat
+            <input type="number" min={0} step={1} value={startBeat} onChange={handleStartBeat} />
+          </label>
+        )}
         <label>
           Duration (sec)
           <input
@@ -130,19 +134,21 @@ export function ClipInspector({ clip = null, bpm = 120, onChange }: ClipInspecto
             onChange={handleDuration}
           />
         </label>
-        <span className="clip-inspector__beats">{durationBeats} beats</span>
-        <div className="clip-inspector__quick-beats" role="group" aria-label="Quick duration in beats">
-          {QUICK_BEATS.map((beats) => (
-            <button
-              key={beats}
-              type="button"
-              className={Math.abs(durationBeats - beats) < 1e-6 ? 'active' : undefined}
-              onClick={() => setDuration(beatsToSeconds(beats, safeBpm))}
-            >
-              {beats}b
-            </button>
-          ))}
-        </div>
+        {showBeats && <span className="clip-inspector__beats">{durationBeats} beats</span>}
+        {showBeats && (
+          <div className="clip-inspector__quick-beats" role="group" aria-label="Quick duration in beats">
+            {QUICK_BEATS.map((beats) => (
+              <button
+                key={beats}
+                type="button"
+                className={Math.abs(durationBeats - beats) < 1e-6 ? 'active' : undefined}
+                onClick={() => setDuration(beatsToSeconds(beats, safeBpm))}
+              >
+                {beats}b
+              </button>
+            ))}
+          </div>
+        )}
         {visual?.kind !== 'photo' && (
           <label>
             Trim Offset (sec)

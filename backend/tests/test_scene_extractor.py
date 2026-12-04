@@ -243,3 +243,54 @@ def test_extract_rejects_path_traversal_without_running_ffmpeg(patched_subproces
         run_extract(asset, moment, "part-3", runner)
     assert runner.call_count == 0
     assert patched_subprocess.call_count == 0
+
+
+def test_clamp_without_bpm_uses_fixed_window_pulled_back_to_asset_end():
+    # GIVEN a null project BPM and a 10.0s video
+    # WHEN a 9.0s moment is clamped with no beat length
+    clamped = clamp_moment_to_asset(9.0, None, None, 10.0)
+    # THEN the fixed 2.0s window is pulled back to [8.0, 10.0] with beat_length None
+    assert clamped is not None
+    assert clamped.start_sec == pytest.approx(8.0)
+    assert clamped.end_sec == pytest.approx(10.0)
+    assert clamped.beat_length is None
+
+
+def test_clamp_without_bpm_uses_whole_video_when_shorter_than_window():
+    # GIVEN a null project BPM and a 1.5s video
+    # WHEN a 0.7s moment is clamped with no beat length
+    clamped = clamp_moment_to_asset(0.7, None, None, 1.5)
+    # THEN the window is the whole 1.5s video starting at 0.0 with beat_length None
+    assert clamped is not None
+    assert clamped.start_sec == pytest.approx(0.0)
+    assert clamped.end_sec == pytest.approx(1.5)
+    assert clamped.beat_length is None
+
+
+def test_extract_video_part_without_bpm_slices_clamped_window_with_null_beat_length():
+    # GIVEN a 10.0s video and a 3.0s to 5.0s moment with no beat length, and no project BPM
+    asset = make_asset("video", "assets/clip.mp4", 10.0)
+    moment = make_moment(3.0, 5.0, None)
+    runner = runner_stub()
+    # WHEN the visual part is extracted with bpm None
+    part = extract_visual_part(
+        asset,
+        moment,
+        None,
+        DATA_DIR,
+        process_runner=runner,
+        filesystem=filesystem_stub(),
+        id_generator=lambda: "part-null-bpm",
+        clock=lambda: FIXED_NOW,
+    )
+    # THEN ffmpeg slices a fixed 2.0s window starting at 3.0s
+    commands = commands_of(runner)
+    slice_commands = [c for c in commands if c and c[-1].endswith("clips/part-null-bpm.mp4")]
+    assert len(slice_commands) == 1, commands
+    assert has_pair(slice_commands[0], "-ss", "3.0"), slice_commands[0]
+    assert has_pair(slice_commands[0], "-t", "2.0"), slice_commands[0]
+    # AND the DetectedPart keeps the window with beat_length None
+    assert part is not None
+    assert part.start_sec == pytest.approx(3.0)
+    assert part.end_sec == pytest.approx(5.0)
+    assert part.beat_length is None

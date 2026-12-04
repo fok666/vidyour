@@ -13,7 +13,7 @@ export type ColorPreset = 'original' | 'warm' | 'cool' | 'bw' | 'vivid' | 'vigne
 export interface Project {
   id: string;
   name: string;
-  bpm: number;
+  bpm: number | null;
   beat_offset_sec: number;
   resolution_w: number;
   resolution_h: number;
@@ -56,7 +56,7 @@ export interface DetectedPart {
   part_type: 'visual_clip' | 'audio_segment';
   start_sec: number;
   end_sec: number;
-  beat_length: number;
+  beat_length: number | null;
   label: string;
   score: number;
   ai_reason: string;
