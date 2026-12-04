@@ -84,7 +84,7 @@ def test_project_applies_declared_defaults():
         project.ai_context,
         project.result_target,
         project.suggested_sequence,
-    ) == (120.0, 0.0, 1280, 720, 30, "", "seamless_flow", [])
+    ) == (None, 0.0, 1280, 720, 30, "", "seamless_flow", [])
 
 
 def test_composition_and_clips_apply_declared_defaults_and_preserve_fields():

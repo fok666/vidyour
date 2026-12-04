@@ -322,4 +322,42 @@ describe('DetectedPartsBin', () => {
     // THEN
     expect((await screen.findByRole('alert')).textContent).toBe('plain auto-assemble failure');
   });
+
+  it('shows the AI reason as visible row text beside the score', () => {
+    // GIVEN a visual part with a reason and a full score
+    const part: DetectedPart = {
+      ...visualPart,
+      ai_reason: 'Scene change at 3.0 s',
+      score: 1.0,
+    };
+
+    // WHEN
+    const { container } = render(<DetectedPartsBin parts={[part]} />);
+    const row = container.querySelector<HTMLElement>('[data-part-id="part1"] .parts-bin__row');
+
+    // THEN
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).queryByText('Scene change at 3.0 s')).not.toBeNull();
+    expect(within(row as HTMLElement).queryByText('100%')).not.toBeNull();
+  });
+
+  it('shows the duration from end_sec minus start_sec and no beat count when beat_length is null', () => {
+    // GIVEN a project at 120 BPM and a visual part with no beat length (beforeEach)
+    const part: DetectedPart = {
+      ...visualPart,
+      beat_length: null,
+      start_sec: 3.0,
+      end_sec: 4.3,
+    };
+
+    // WHEN
+    const { container } = render(<DetectedPartsBin parts={[part]} />);
+    const row = container.querySelector<HTMLElement>('[data-part-id="part1"] .parts-bin__row');
+
+    // THEN
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).queryByText('1.3s')).not.toBeNull();
+    expect(within(row as HTMLElement).queryByText(/\d+b$/)).toBeNull();
+    expect(row?.textContent).not.toContain('nullb');
+  });
 });

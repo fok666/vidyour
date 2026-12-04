@@ -18,7 +18,9 @@ SuggestedEffect = Literal[
 class Project(BaseModel):
     id: str
     name: str
-    bpm: float = 120.0
+    bpm: float | None = None
+    bpm_manual: bool = False
+    bpm_asset_id: str | None = None
     beat_offset_sec: float = 0.0
     resolution_w: int = 1280
     resolution_h: int = 720
@@ -57,7 +59,7 @@ class DetectedPart(BaseModel):
     part_type: str
     start_sec: float
     end_sec: float
-    beat_length: float
+    beat_length: float | None
     label: str
     score: float
     ai_reason: str
@@ -71,7 +73,7 @@ class AIMoment(BaseModel):
     asset_id: str
     start_sec: float
     end_sec: float
-    beat_length: float
+    beat_length: float | None
     label: str
     score: float
     reason: str

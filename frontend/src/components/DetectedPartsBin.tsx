@@ -40,6 +40,9 @@ function InlinePreview({
   const kind: MediaKind = part.part_type === 'audio_segment' ? 'audio' : 'video';
   const src = part.clip_path ? fileUrl(part.clip_path) : null;
   const ref = useRef<HTMLMediaElement | null>(null);
+  const setElement = (element: HTMLMediaElement | null) => {
+    ref.current = element;
+  };
 
   useEffect(() => {
     if (!src) return undefined;
@@ -58,9 +61,7 @@ function InlinePreview({
   if (kind === 'audio') {
     return (
       <audio
-        ref={(el) => {
-          ref.current = el;
-        }}
+        ref={setElement}
         className="parts-bin__preview"
         src={src}
         controls
@@ -69,9 +70,7 @@ function InlinePreview({
   }
   return (
     <video
-      ref={(el) => {
-        ref.current = el;
-      }}
+      ref={setElement}
       className="parts-bin__preview"
       src={src}
       poster={part.thumbnail_path ? fileUrl(part.thumbnail_path) : undefined}
@@ -91,7 +90,8 @@ function PartRow({
   onAdd,
   mediaElementFactory,
 }: PartRowProps) {
-  const durationSec = bpm ? beatsToSeconds(part.beat_length, bpm) : part.end_sec - part.start_sec;
+  const durationSec =
+    bpm && part.beat_length !== null ? beatsToSeconds(part.beat_length, bpm) : part.end_sec - part.start_sec;
   const scorePct = Math.round(part.score * 100);
   return (
     <li
@@ -102,8 +102,9 @@ function PartRow({
     >
       <div className="parts-bin__row" title={part.ai_reason}>
         <span className="parts-bin__label">{part.label}</span>
-        <span className="parts-bin__beats">{`${part.beat_length}b`}</span>
+        {part.beat_length !== null ? <span className="parts-bin__beats">{`${part.beat_length}b`}</span> : null}
         <span className="parts-bin__duration">{`${durationSec.toFixed(1)}s`}</span>
+        <span className="parts-bin__reason">{part.ai_reason}</span>
         <span className="parts-bin__score">{`${scorePct}%`}</span>
       </div>
       <div className="parts-bin__actions">

@@ -9,6 +9,9 @@ from app.models import AIMoment, DetectedPart, MediaAsset, SuggestedEffect
 from app.services.media_probe import _run_process, generate_thumbnail, resolve_safe_path
 
 
+NULL_BPM_WINDOW_SEC = 2.0
+
+
 def _seconds_per_beat(bpm: float) -> float:
     return 60.0 / bpm
 
@@ -39,23 +42,18 @@ def _clip_slice_command(
     ]
 
 
-def clamp_moment_to_asset(
-    start_sec: float,
-    beat_length: float,
-    bpm: float,
-    duration_sec: float,
-) -> AIMoment | None:
-    beat_sec = _seconds_per_beat(bpm)
-    beats = beat_length
-    while beats > 1 and beats * beat_sec > duration_sec:
-        beats = beats / 2
-    target_dur = beats * beat_sec
-    start = min(max(start_sec, 0.0), max(duration_sec - target_dur, 0.0))
+def _fit_start(start_sec: float, window_sec: float, duration_sec: float) -> float:
+    return min(max(start_sec, 0.0), max(duration_sec - window_sec, 0.0))
+
+
+def _window_moment(
+    start_sec: float, window_sec: float, beat_length: float | None
+) -> AIMoment:
     return AIMoment(
         asset_id="",
-        start_sec=start,
-        end_sec=start + target_dur,
-        beat_length=beats,
+        start_sec=start_sec,
+        end_sec=start_sec + window_sec,
+        beat_length=beat_length,
         label="",
         score=0.0,
         reason="",
@@ -63,11 +61,30 @@ def clamp_moment_to_asset(
     )
 
 
+def clamp_moment_to_asset(
+    start_sec: float,
+    beat_length: float | None,
+    bpm: float | None,
+    duration_sec: float,
+) -> AIMoment | None:
+    if bpm is None:
+        window = min(NULL_BPM_WINDOW_SEC, duration_sec)
+        start = _fit_start(start_sec, window, duration_sec)
+        return _window_moment(start, window, None)
+    beat_sec = _seconds_per_beat(bpm)
+    beats = beat_length
+    while beats > 1 and beats * beat_sec > duration_sec:
+        beats = beats / 2
+    target_dur = beats * beat_sec
+    start = _fit_start(start_sec, target_dur, duration_sec)
+    return _window_moment(start, target_dur, beats)
+
+
 def extract_visual_part(
     asset: MediaAsset,
     moment: AIMoment,
-    bpm: float,
-    data_dir: str | Path,
+    bpm: float | None = None,
+    data_dir: str | Path = Path(),
     process_runner: Callable[..., Any] | None = None,
     filesystem: Any = None,
     id_generator: Callable[[], str] | None = None,
@@ -149,7 +166,7 @@ class SceneExtractor:
         self,
         asset: MediaAsset,
         moment: AIMoment,
-        bpm: float,
+        bpm: float | None = None,
         data_dir: str | Path | None = None,
     ) -> DetectedPart | None:
         return extract_visual_part(

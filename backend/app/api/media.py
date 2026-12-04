@@ -121,10 +121,9 @@ def store_media_file(
             copy_private_file(still_source_path, still_path, root=data_dir)
             created_paths.append(still_path)
 
-        probe_path = local_path if media_kind != "live_photo" else local_path
         probe_kind = "video" if media_kind == "live_photo" else media_kind
         probed = probe_media(
-            probe_path,
+            local_path,
             probe_kind,
             data_dir,
             process_runner=process_runner,
@@ -178,15 +177,13 @@ def store_media_file(
             beat_grid = _beat_grid(analysis)
             if beat_grid is not None:
                 bpm = beat_grid["bpm"]
-                has_persisted_audio_analysis = any(
-                    asset.kind == "audio" and asset.beat_grid is not None
-                    for asset in repository.list_media_assets(project_id)
-                )
-                if not has_persisted_audio_analysis:
+                project = repository.get_project(project_id)
+                if project is not None and project.bpm is None and not project.bpm_manual:
                     repository.update_project(
                         project_id,
                         bpm=bpm,
                         beat_offset_sec=beat_grid["beat_offset_sec"],
+                        bpm_asset_id=asset_id,
                     )
 
         asset = MediaAsset(
@@ -381,6 +378,18 @@ def create_media_router(
         asset = repo.get_media_asset(asset_id)
         if asset is None:
             raise HTTPException(status_code=404, detail="Media not found")
+        project = repo.get_project(asset.project_id)
+        if (
+            project is not None
+            and not project.bpm_manual
+            and project.bpm_asset_id == asset_id
+        ):
+            repo.update_project(
+                asset.project_id,
+                bpm=None,
+                beat_offset_sec=0.0,
+                bpm_asset_id=None,
+            )
         repo.delete_media_asset(asset_id)
         _remove_asset_files(configured_settings, asset)
         return Response(status_code=204)
@@ -388,10 +397,7 @@ def create_media_router(
     @api.get("/files/{rel_path:path}")
     def get_file(request: Request, rel_path: str) -> Response:
         data_dir = Path(configured_settings.data_dir).resolve()
-        try:
-            path = _allowed_file_path(data_dir, rel_path)
-        except HTTPException:
-            raise
+        path = _allowed_file_path(data_dir, rel_path)
         size = path.stat().st_size
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         range_header = request.headers.get("range")

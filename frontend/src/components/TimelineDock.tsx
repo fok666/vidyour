@@ -117,7 +117,7 @@ export function TimelineDock(props: TimelineDockProps = {}) {
   const [dragPreview, setDragPreview] = useState<{ clipId: string; mode: DragMode; deltaPx: number } | null>(null);
   const dragRef = useRef<DragState | null>(null);
 
-  const bpm = project?.bpm && project.bpm > 0 ? project.bpm : 120;
+  const bpm = project?.bpm && project.bpm > 0 ? project.bpm : null;
   const beatOffset = project?.beat_offset_sec ?? 0;
   const snap: SnapSubdivision = composition?.snap_subdivision ?? 'beat';
   const videoClips = composition?.video_clips ?? [];
@@ -128,14 +128,16 @@ export function TimelineDock(props: TimelineDockProps = {}) {
   const totalSec = Math.max(MIN_TIMELINE_SEC, contentEnd + TAIL_PADDING_SEC);
   const totalWidth = totalSec * zoom;
 
-  const secPerBeat = 60 / bpm;
   const beatTicks: { timeSec: number; isBar: boolean; beatIndex: number }[] = [];
-  for (let beatIndex = 0; beatOffset + beatIndex * secPerBeat <= totalSec; beatIndex += 1) {
-    beatTicks.push({
-      timeSec: beatOffset + beatIndex * secPerBeat,
-      isBar: beatIndex % BEATS_PER_BAR === 0,
-      beatIndex,
-    });
+  if (bpm !== null) {
+    const secPerBeat = 60 / bpm;
+    for (let beatIndex = 0; beatOffset + beatIndex * secPerBeat <= totalSec; beatIndex += 1) {
+      beatTicks.push({
+        timeSec: beatOffset + beatIndex * secPerBeat,
+        isBar: beatIndex % BEATS_PER_BAR === 0,
+        beatIndex,
+      });
+    }
   }
 
   const assetById = new Map<string, MediaAsset>(assets.map((asset) => [asset.id, asset]));
@@ -184,7 +186,7 @@ export function TimelineDock(props: TimelineDockProps = {}) {
       return;
     }
     const rawEnd = clip.start_sec + clip.duration_sec + deltaSec;
-    const end = event.altKey ? rawEnd : snapToBeatGrid(rawEnd, bpm, beatOffset, snap);
+    const end = event.altKey || bpm === null ? rawEnd : snapToBeatGrid(rawEnd, bpm, beatOffset, snap);
     const duration = end - clip.start_sec;
     if (duration > 0) trimClip(clip.id, duration);
   };
@@ -318,7 +320,7 @@ export function TimelineDock(props: TimelineDockProps = {}) {
                   className={`timeline-dock__tick${tick.isBar ? ' timeline-dock__tick--bar' : ''}`}
                   style={{ position: 'absolute', left: `${tick.timeSec * zoom}px` }}
                 >
-                  {tick.isBar ? formatBarBeat(tick.timeSec, bpm, beatOffset) : null}
+                  {tick.isBar && bpm !== null ? formatBarBeat(tick.timeSec, bpm, beatOffset) : null}
                 </div>
               ))}
             </div>

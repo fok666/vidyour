@@ -17,7 +17,9 @@ SCHEMA = [
     """CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
-        bpm REAL NOT NULL DEFAULT 120.0,
+        bpm REAL,
+        bpm_manual INTEGER NOT NULL DEFAULT 0,
+        bpm_asset_id TEXT,
         beat_offset_sec REAL NOT NULL DEFAULT 0.0,
         resolution_w INTEGER NOT NULL DEFAULT 1280,
         resolution_h INTEGER NOT NULL DEFAULT 720,
@@ -54,7 +56,7 @@ SCHEMA = [
         part_type TEXT NOT NULL,
         start_sec REAL NOT NULL,
         end_sec REAL NOT NULL,
-        beat_length REAL NOT NULL,
+        beat_length REAL,
         label TEXT NOT NULL,
         score REAL NOT NULL,
         ai_reason TEXT NOT NULL DEFAULT '',
@@ -84,8 +86,9 @@ SCHEMA = [
 ]
 
 PROJECT_COLUMNS = [
-    "id", "name", "bpm", "beat_offset_sec", "resolution_w", "resolution_h", "fps",
-    "ai_context", "result_target", "suggested_sequence_json", "created_at", "updated_at",
+    "id", "name", "bpm", "bpm_manual", "bpm_asset_id", "beat_offset_sec", "resolution_w",
+    "resolution_h", "fps", "ai_context", "result_target", "suggested_sequence_json",
+    "created_at", "updated_at",
 ]
 ASSET_COLUMNS = [
     "id", "project_id", "kind", "source", "filename", "local_path", "still_path",
@@ -103,8 +106,8 @@ JOB_COLUMNS = [
 ]
 
 PROJECT_UPDATABLE = {
-    "name", "bpm", "beat_offset_sec", "resolution_w", "resolution_h", "fps",
-    "ai_context", "result_target", "suggested_sequence",
+    "name", "bpm", "bpm_manual", "bpm_asset_id", "beat_offset_sec", "resolution_w",
+    "resolution_h", "fps", "ai_context", "result_target", "suggested_sequence",
 }
 JOB_UPDATABLE = {"status", "progress", "message", "result", "error"}
 
@@ -123,6 +126,7 @@ def _insert_sql(table: str, columns: list[str]) -> str:
 def _row_to_project(row: Any) -> Project:
     return Project(
         id=row["id"], name=row["name"], bpm=row["bpm"],
+        bpm_manual=bool(row["bpm_manual"]), bpm_asset_id=row["bpm_asset_id"],
         beat_offset_sec=row["beat_offset_sec"], resolution_w=row["resolution_w"],
         resolution_h=row["resolution_h"], fps=row["fps"], ai_context=row["ai_context"],
         result_target=row["result_target"],
@@ -236,7 +240,8 @@ class Database:
         self._write(
             _insert_sql("projects", PROJECT_COLUMNS),
             (
-                project.id, project.name, project.bpm, project.beat_offset_sec,
+                project.id, project.name, project.bpm, int(project.bpm_manual),
+                project.bpm_asset_id, project.beat_offset_sec,
                 project.resolution_w, project.resolution_h, project.fps, project.ai_context,
                 project.result_target, json.dumps(project.suggested_sequence),
                 project.created_at, project.updated_at,

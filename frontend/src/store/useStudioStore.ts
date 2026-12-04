@@ -222,7 +222,10 @@ export function createStudioStore(
         const { project, assets } = get();
         const composition = ensureComposition();
         if (!project || !composition) return;
-        const durationSec = beatsToSeconds(part.beat_length, project.bpm);
+        const durationSec =
+          project.bpm === null || part.beat_length === null
+            ? part.end_sec - part.start_sec
+            : beatsToSeconds(part.beat_length, project.bpm);
         let next: Composition;
         if (part.part_type === 'visual_clip') {
           const assetKind = assets.find((asset) => asset.id === part.asset_id)?.kind;
@@ -274,7 +277,7 @@ export function createStudioStore(
         const project = get().project;
         commit((composition) => {
           const target =
-            bypassSnap || !project
+            bypassSnap || !project || project.bpm === null
               ? startSec
               : snapToBeatGrid(
                   startSec,

@@ -140,6 +140,12 @@ def _create_project(client: TestClient, name: str = "Weekend trip") -> dict:
     return response.json()
 
 
+def _set_project_bpm(client: TestClient, project_id: str, bpm: float = 120.0) -> None:
+    """Projects start with a null BPM; auto-assemble needs one (null BPM is deferred, D4)."""
+    response = client.patch(f"/api/projects/{project_id}", json={"bpm": bpm})
+    assert response.status_code == 200
+
+
 def _image_bytes(fmt: str = "PNG", color=(180, 30, 50)) -> bytes:
     output = io.BytesIO()
     Image.new("RGB", (160, 120), color).save(output, format=fmt)
@@ -1328,6 +1334,7 @@ def test_get_composition_returns_empty_timeline_for_new_project(rig):
 
 def test_auto_assemble_rejects_missing_and_unusable_visual_parts(rig, monkeypatch):
     project = _create_project(rig.client)
+    _set_project_bpm(rig.client, project["id"])
 
     no_parts = rig.client.post(
         f"/api/projects/{project['id']}/composition/auto-assemble"
@@ -1421,6 +1428,7 @@ def test_auto_assemble_skips_nonpositive_visual_part_durations(
     rig, start_sec, end_sec
 ):
     project = _create_project(rig.client)
+    _set_project_bpm(rig.client, project["id"])
     asset = _analysis_asset(project["id"], "nonpositive-duration-asset")
     rig.repository.create_media_asset(asset)
     rig.repository.create_detected_part(
@@ -1491,6 +1499,7 @@ def test_auto_assemble_stops_after_2000_visual_iterations(rig):
 
 def test_auto_assemble_ignores_audio_segment_with_missing_non_audio_asset(rig, monkeypatch):
     project = _create_project(rig.client)
+    _set_project_bpm(rig.client, project["id"])
     visual_asset = _analysis_asset(project["id"], "orphan-audio-visual-asset")
     rig.repository.create_media_asset(visual_asset)
     visual_part = DetectedPart(
@@ -1550,6 +1559,7 @@ def test_save_composition_rejects_invalid_payload_without_persisting(rig):
 
 def test_composition_routes_report_save_failure_without_persisting(rig, monkeypatch):
     project = _create_project(rig.client)
+    _set_project_bpm(rig.client, project["id"])
     asset = _analysis_asset(project["id"], "assembly-asset")
     rig.repository.create_media_asset(asset)
     rig.repository.create_detected_part(

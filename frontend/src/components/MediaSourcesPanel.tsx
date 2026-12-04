@@ -38,6 +38,12 @@ function refreshGooglePhotosStatus(onError: (message: string) => void): void {
     .catch((err: unknown) => onError(describeError(err)));
 }
 
+/** Stores the project the server returns, so the BPM shows what the server set or reset. */
+async function refreshProject(projectId: string): Promise<void> {
+  const refreshed = await apiClient.getProject(projectId);
+  if (refreshed && refreshed.id === projectId) useStudioStore.getState().setProject(refreshed);
+}
+
 /** The import job created since `knownJobIds`, else the project's most recent import job. */
 function findImportJob(
   jobs: Record<string, Job>,
@@ -152,6 +158,7 @@ export function MediaSourcesPanel(props: MediaSourcesPanelProps = {}) {
       useStudioStore
         .getState()
         .setAssets([...current.filter((asset) => !ids.has(asset.id)), ...uploaded]);
+      await refreshProject(project.id);
       onUpload?.(files);
     } catch (err) {
       setError(describeError(err));
@@ -178,6 +185,7 @@ export function MediaSourcesPanel(props: MediaSourcesPanelProps = {}) {
       await apiClient.deleteMedia(assetId);
       const store = useStudioStore.getState();
       store.setAssets(store.assets.filter((asset) => asset.id !== assetId));
+      if (project) await refreshProject(project.id);
       onDelete?.(assetId);
     } catch (err) {
       setError(describeError(err));

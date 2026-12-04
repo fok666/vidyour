@@ -149,3 +149,53 @@ def test_local_storage_persists_render_on_disk(tmp_path: Path) -> None:
     assert stored.storage_backend == "local"
     assert stored.size_bytes == len(payload) == destination.stat().st_size
     assert stored.download_url == "/api/renders/job-123/download"
+
+
+def test_update_project_stores_bpm_asset_and_manual_flag_columns(db: Database) -> None:
+    # GIVEN
+    project = db.create_project("Demo")
+    assert project is not None
+
+    # WHEN
+    try:
+        db.update_project(project.id, bpm=110.0, beat_offset_sec=0.25, bpm_asset_id="asset-1")
+    except (sqlite3.Error, ValueError) as error:
+        assert False, f"store refused: {error}"
+
+    # THEN
+    stored = db.get_project(project.id)
+    assert stored is not None
+    assert (
+        stored.bpm, stored.beat_offset_sec, stored.bpm_manual, stored.bpm_asset_id,
+    ) == (110.0, 0.25, False, "asset-1")
+
+
+def test_create_detected_part_stores_null_beat_length_for_visual_part(
+    tmp_path: Path, db: Database,
+) -> None:
+    # GIVEN
+    project = db.create_project("Demo")
+    assert project is not None
+    asset = MediaAsset(
+        id="asset-1", project_id=project.id, kind="video", source="upload",
+        filename="a.mp4", local_path=str(tmp_path / "a.mp4"), still_path=None,
+        thumbnail_path=None, duration_sec=10.0, width=1280, height=720, fps=30.0,
+        has_audio=True, bpm=None, beat_grid=None, metadata={}, created_at=NOW,
+    )
+    db.create_media_asset(asset)
+    part = DetectedPart(
+        id="part-1", project_id=project.id, asset_id=asset.id, part_type="visual_clip",
+        start_sec=3.0, end_sec=5.0, beat_length=None, label="jump", score=0.9,
+        ai_reason="", suggested_effect="none", clip_path=None, thumbnail_path=None,
+        created_at=NOW,
+    )
+
+    # WHEN
+    try:
+        db.create_detected_part(part)
+    except (sqlite3.Error, ValueError) as error:
+        assert False, f"store refused: {error}"
+    parts = db.list_detected_parts(project.id)
+
+    # THEN
+    assert [(p.beat_length, p.start_sec, p.end_sec) for p in parts] == [(None, 3.0, 5.0)]

@@ -100,6 +100,7 @@ let uploadFailure: boolean;
 let deleteFailure: boolean;
 let importFailure: boolean;
 let mediaListResponse: MediaAsset[];
+let serverProject: Project;
 
 function installFetch(): void {
   vi.stubGlobal(
@@ -142,6 +143,9 @@ function installFetch(): void {
         if (deleteFailure) return jsonResponse({ detail: 'Delete failed' }, 500);
         return jsonResponse(null, 204);
       }
+      if (method === 'GET' && path.endsWith('/api/projects/p1')) {
+        return jsonResponse(serverProject);
+      }
       if (method === 'GET' && path.endsWith('/projects/p1/jobs')) {
         return jsonResponse([]);
       }
@@ -174,6 +178,7 @@ describe('MediaSourcesPanel', () => {
     deleteFailure = false;
     importFailure = false;
     mediaListResponse = [];
+    serverProject = makeProject();
     installFetch();
     openSpy = vi.fn(() => null);
     vi.stubGlobal('open', openSpy);
@@ -547,5 +552,45 @@ describe('MediaSourcesPanel', () => {
     );
     expect(useStudioStore.getState().assets).toEqual([asset]);
     expect(screen.getByText('clip.mp4')).toBeTruthy();
+  });
+
+  it('re-reads the project after an upload so the store shows the BPM the server set', async () => {
+    // GIVEN a project with no BPM, and the server sets 110 BPM on the analyzed audio
+    useStudioStore.setState({ project: makeProject({ bpm: null }) });
+    serverProject = makeProject({ bpm: 110.0 });
+    const { container } = render(
+      <MediaSourcesPanel windowOpen={openSpy as unknown as typeof window.open} />,
+    );
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+
+    // WHEN the user uploads a file
+    fireEvent.change(input, {
+      target: { files: [new File(['data'], 'clip.mp4', { type: 'video/mp4' })] },
+    });
+
+    // THEN the store holds the project the server returned after the upload
+    expect(await screen.findByText('clip.mp4')).toBeTruthy();
+    await waitFor(() => {
+      expect(useStudioStore.getState().project?.bpm).toBe(110.0);
+    });
+  });
+
+  it('re-reads the project after an asset delete so a reset BPM shows as null', async () => {
+    // GIVEN a project at 110 BPM whose analyzed audio asset is listed in the panel
+    useStudioStore.setState({
+      project: makeProject({ bpm: 110.0 }),
+      assets: [makeAsset({ kind: 'audio', filename: 'clip.mp4' })],
+    });
+    serverProject = makeProject({ bpm: null });
+    render(<MediaSourcesPanel windowOpen={openSpy as unknown as typeof window.open} />);
+
+    // WHEN the user clicks that asset's delete button
+    fireEvent.click(screen.getByRole('button', { name: /delete clip\.mp4/i }));
+
+    // THEN the store holds the project the server returned after the delete
+    await waitFor(() => expect(screen.queryByText('clip.mp4')).toBeNull());
+    await waitFor(() => {
+      expect(useStudioStore.getState().project?.bpm).toBeNull();
+    });
   });
 });
