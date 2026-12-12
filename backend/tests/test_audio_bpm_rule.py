@@ -148,7 +148,7 @@ def test_deleting_setting_audio_resets_project_bpm_to_null(
     response = client.delete(f"/api/media/{setting_asset['id']}")
 
     # THEN
-    assert response.status_code == 204
+    assert response.status_code == 200
     body = _get_project(client, project_id)
     assert (body["bpm"], body["beat_offset_sec"], body["bpm_asset_id"]) == (None, 0.0, None)
 
@@ -167,7 +167,7 @@ def test_deleting_other_audio_keeps_project_bpm(
     response = client.delete(f"/api/media/{other_asset['id']}")
 
     # THEN
-    assert response.status_code == 204
+    assert response.status_code == 200
     body = _get_project(client, project_id)
     assert (body["bpm"], body["beat_offset_sec"], body["bpm_manual"], body["bpm_asset_id"]) == (
         110.0, 0.25, False, setting_asset["id"],
@@ -189,7 +189,7 @@ def test_deleting_audio_keeps_user_entered_bpm(
     response = client.delete(f"/api/media/{setting_asset['id']}")
 
     # THEN
-    assert response.status_code == 204
+    assert response.status_code == 200
     body = _get_project(client, project_id)
     assert (body["bpm"], body["bpm_manual"]) == (90.0, True)
 
@@ -204,7 +204,7 @@ def test_first_analyzed_audio_after_reset_sets_bpm_while_other_audio_remains(
     analyzer.bpm = 100.0
     _upload_audio(client, project_id, "b.wav")
     deleted = client.delete(f"/api/media/{setting_asset['id']}")
-    assert deleted.status_code == 204, deleted.text
+    assert deleted.status_code == 200, deleted.text
     analyzer.bpm = 128.0
 
     # WHEN

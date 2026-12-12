@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { apiClient } from '../api/client';
 import { useStudioStore } from '../store/useStudioStore';
-import type { Job, Project, ResultTarget } from '../types/studio';
+import type { Capabilities, Job, Project, ResultTarget } from '../types/studio';
 
 export interface AiAnalysisPanelProps {
   project?: Project | null;
@@ -32,10 +32,21 @@ function isActive(job: Job): boolean {
   return job.status === 'queued' || job.status === 'running';
 }
 
+function describeProvider(capabilities: Capabilities): string {
+  if (capabilities.ai_fallback) {
+    return `AI provider "${capabilities.requested_ai_provider}" is not configured. Using the built-in heuristic.`;
+  }
+  const name =
+    capabilities.active_ai_provider === 'local' ? 'heuristic' : capabilities.active_ai_provider;
+  const auto = capabilities.requested_ai_provider === 'auto' ? ' (auto)' : '';
+  return `AI provider: ${name}${auto}`;
+}
+
 export function AiAnalysisPanel(props: AiAnalysisPanelProps = {}) {
   const { onAnalyze } = props;
   const storeProject = useStudioStore((state) => state.project);
   const jobs = useStudioStore((state) => state.jobs);
+  const capabilities = useStudioStore((state) => state.capabilities);
   const project = props.project !== undefined ? props.project : storeProject;
 
   const [jobId, setJobId] = useState<string | null>(null);
@@ -121,9 +132,13 @@ export function AiAnalysisPanel(props: AiAnalysisPanelProps = {}) {
   const customTarget = PRESET_TARGETS.has(resultTarget) ? '' : resultTarget;
   const disabled = !project;
 
+  const providerLine = capabilities ? describeProvider(capabilities) : null;
+
   return (
     <section className="ai-analysis-panel" aria-label="AI Analysis">
       <h2>AI Guidance</h2>
+
+      {providerLine && <p className="ai-analysis-panel__provider">{providerLine}</p>}
 
       <label className="ai-analysis-panel__field">
         <span>Additional AI Context</span>

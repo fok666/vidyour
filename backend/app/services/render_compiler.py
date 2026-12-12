@@ -23,7 +23,6 @@ class RenderPlan:
 
 EPS = 1e-3
 VIDEO_KINDS = ("video", "live_photo")
-TRANSITIONS = {"crossfade": "fade", "fade_black": "fadeblack", "wipe_left": "wipeleft"}
 COLOR_FILTERS = {
     "warm": "colorbalance=rm=0.08:gm=0.02:bm=-0.08",
     "cool": "colorbalance=rm=-0.08:bm=0.08",
@@ -64,11 +63,7 @@ def build_render_plan(
 
     visuals = sorted(composition.video_clips, key=lambda c: c.start_sec)
     audios = sorted(composition.audio_clips, key=lambda c: c.start_sec)
-    total = max(
-        [c.start_sec + c.duration_sec for c in visuals]
-        + [c.start_sec + c.duration_sec for c in audios]
-        + [0.0]
-    )
+    total = max([c.start_sec + c.duration_sec for c in visuals] + [0.0])
     if total <= EPS:
         raise ValueError("Composition is empty")
 
@@ -82,63 +77,38 @@ def build_render_plan(
         inputs.append(str(path))
         return len(inputs) - 1
 
-    # Plan visual segments: (clip or None for gap, start, duration, transition into this segment).
+    # Plan visual segments: (clip or None for gap, start, end) on the timeline.
     segments: list[dict[str, Any]] = []
     cursor = 0.0
     for clip in visuals:
         if clip.start_sec > cursor + EPS:
-            segments.append({"clip": None, "dur": clip.start_sec - cursor, "trans": None})
-        trans = None
-        if segments and segments[-1]["clip"] is not None and abs(clip.start_sec - cursor) <= EPS:
-            name = TRANSITIONS.get(clip.transition_in)
-            dur = clip.transition_duration_sec
-            if name is None and project.result_target == "seamless_flow":
-                name, dur = "fade", half_beat
-            if name is not None:
-                dur = min(dur, segments[-1]["dur"], clip.duration_sec)
-                if dur > EPS:
-                    trans = (name, dur)
-        segments.append({"clip": clip, "dur": clip.duration_sec, "trans": trans})
+            segments.append({"clip": None, "start": cursor, "end": clip.start_sec})
+        # A clip that meets the previous boundary starts exactly on it, so the
+        # snapped frame counts telescope instead of drifting by float noise.
+        start = cursor if abs(clip.start_sec - cursor) <= EPS else clip.start_sec
+        segments.append({"clip": clip, "start": start, "end": start + clip.duration_sec})
         cursor = max(cursor, clip.start_sec + clip.duration_sec)
-    if total > cursor + EPS:
-        segments.append({"clip": None, "dur": total - cursor, "trans": None})
 
-    for seg in segments:
-        seg["overlap"] = 0.0
-        seg["tail"] = 0.0
     for i, seg in enumerate(segments):
-        if not seg["trans"]:
-            continue
-        trans_duration = seg["trans"][1]
-        previous = segments[i - 1]
-        if trans_duration < previous["dur"] - EPS:
-            # Move the incoming clip earlier by the transition duration and
-            # extend its source so its original timeline end stays unchanged.
-            seg["overlap"] = trans_duration
-        else:
-            # When the transition consumes the whole outgoing clip, preserve
-            # the existing boundary-start behavior and keep its frames alive.
-            previous["tail"] += trans_duration
-    for i, seg in enumerate(segments):
-        # Account for incoming overlap on this segment and any outgoing tail
-        # needed when a transition consumes the previous segment completely.
-        seg["len"] = seg["dur"] + seg["overlap"] + seg["tail"]
+        # Snap by frame count so per-clip rounding does not add up.
+        frames = round(seg["end"] * fps) - round(seg["start"] * fps)
+        length = frames / fps
         label = f"v{i}"
         seg["label"] = label
         clip = seg["clip"]
         if clip is None:
             graph.append(
-                f"color=c=black:s={w}x{h}:r={fps}:d={_f(seg['len'])},format=yuv420p,setsar=1,settb=AVTB[{label}]"
+                f"color=c=black:s={w}x{h}:r={fps}:d={_f(length)},trim=end_frame={frames},"
+                f"format=yuv420p,setsar=1,settb=AVTB[{label}]"
             )
             continue
         asset = _get_asset(assets_by_id, clip.asset_id)
         path = resolve_safe_path(data_dir, asset.local_path)
-        length = seg["len"]
         if clip.kind == "photo" or asset.kind == "photo":
             idx = add_input(path, ["-loop", "1", "-framerate", str(fps), "-t", _f(length)])
             kb = KEN_BURNS.get(clip.ken_burns)
             if kb:
-                n = max(int(round(length * fps)), 1)
+                n = max(frames, 1)
                 z, x, y = (part.format(n=n) for part in kb)
                 chain = [
                     f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase",
@@ -151,24 +121,22 @@ def build_render_plan(
                     f"crop={w}:{h}",
                     f"fps={fps}",
                 ]
-            chain += [f"trim=duration={_f(length)}", "setpts=PTS-STARTPTS"]
+            chain += [f"trim=end_frame={frames}", "setpts=PTS-STARTPTS"]
         else:
             idx = add_input(path, [])
-            speed = clip.speed
             chain = [
-                f"trim=start={_f(clip.trim_start_sec)}:duration={_f(length * speed)}",
-                f"setpts=(PTS-STARTPTS)/{_f(speed)}",
+                f"trim=start={_f(clip.trim_start_sec)}:duration={_f(clip.duration_sec)}",
+                "setpts=PTS-STARTPTS",
                 f"fps={fps}",
                 f"scale={w}:{h}:force_original_aspect_ratio=increase",
                 f"crop={w}:{h}",
                 f"tpad=stop_mode=clone:stop_duration={_f(length)}",
-                f"trim=duration={_f(length)}",
+                f"trim=end_frame={frames}",
                 "setpts=PTS-STARTPTS",
             ]
             if not clip.muted and asset.has_audio and clip.volume > 0:
                 a_label = f"va{i}"
-                a_chain = _audio_chain(clip, clip.duration_sec * speed, speed=speed)
-                graph.append(f"[{idx}:a]{a_chain}[{a_label}]")
+                graph.append(f"[{idx}:a]{_audio_chain(clip)}[{a_label}]")
                 audio_labels.append(a_label)
         chain += _fades("fade", clip.fade_in_sec, clip.fade_out_sec, length)
         if clip.color_preset in COLOR_FILTERS:
@@ -176,21 +144,11 @@ def build_render_plan(
         chain += ["setsar=1", "format=yuv420p", "settb=AVTB"]
         graph.append(f"[{idx}:v]" + ",".join(chain) + f"[{label}]")
 
-    # Join segments: xfade on transitions, concat on hard cuts.
+    # Join segments with hard cuts.
     current = segments[0]["label"]
-    cumulative = segments[0]["dur"]
     for i, seg in enumerate(segments[1:], start=1):
         out = f"vj{i}"
-        if seg["trans"]:
-            name, dur = seg["trans"]
-            graph.append(
-                f"[{current}][{seg['label']}]xfade=transition={name}:duration={_f(dur)}"
-                f":offset={_f(cumulative - seg['overlap'])}[{out}]"
-            )
-            cumulative += seg["dur"]
-        else:
-            graph.append(f"[{current}][{seg['label']}]concat=n=2:v=1:a=0[{out}]")
-            cumulative += seg["dur"]
+        graph.append(f"[{current}][{seg['label']}]concat=n=2:v=1:a=0[{out}]")
         current = out
     video_label = current
 
@@ -201,7 +159,7 @@ def build_render_plan(
         asset = _get_asset(assets_by_id, clip.asset_id)
         idx = add_input(resolve_safe_path(data_dir, asset.local_path), [])
         a_label = f"ta{j}"
-        graph.append(f"[{idx}:a]{_audio_chain(clip, clip.duration_sec)}[{a_label}]")
+        graph.append(f"[{idx}:a]{_audio_chain(clip)}[{a_label}]")
         audio_labels.append(a_label)
 
     if not audio_labels:
@@ -266,12 +224,11 @@ def _fades(filter_name: str, fade_in: float, fade_out: float, duration: float) -
     return fades
 
 
-def _audio_chain(clip: Any, source_duration: float, speed: float | None = None) -> str:
-    """Trim, retime, level, fade and place a clip's audio on the 48 kHz stereo timeline."""
+def _audio_chain(clip: Any) -> str:
+    """Trim, level, fade and place a clip's audio on the 48 kHz stereo timeline."""
     chain = [
-        f"atrim=start={_f(clip.trim_start_sec)}:duration={_f(source_duration)}",
+        f"atrim=start={_f(clip.trim_start_sec)}:duration={_f(clip.duration_sec)}",
         "asetpts=PTS-STARTPTS",
-        *([f"atempo={_f(speed)}"] if speed is not None else []),
         f"volume={_f(clip.volume)}",
         *_fades("afade", clip.fade_in_sec, clip.fade_out_sec, clip.duration_sec),
         f"adelay={int(round(clip.start_sec * 1000))}:all=1",

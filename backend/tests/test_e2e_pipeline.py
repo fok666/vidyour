@@ -798,6 +798,7 @@ def test_analysis_job_skips_audio_without_positive_bpm(analysis_runtime, bpm):
         "suggested_sequence": [],
         "visual_parts": 0,
         "audio_parts": 0,
+        "ai_provider": "local",
     }
     assert parts.status_code == 200
     assert parts.json() == []
@@ -914,6 +915,7 @@ def test_analysis_job_handles_empty_and_unmatched_media(analysis_runtime):
         "suggested_sequence": [],
         "visual_parts": 0,
         "audio_parts": 0,
+        "ai_provider": "local",
     }
     assert empty_provider.calls[0]["assets"] == []
     assert repository.get_project(empty_project.id).suggested_sequence == []
@@ -989,6 +991,7 @@ def test_analysis_job_handles_empty_and_unmatched_media(analysis_runtime):
         "suggested_sequence": expected_sequence,
         "visual_parts": 0,
         "audio_parts": 0,
+        "ai_provider": "local",
     }
     provider_assets = provider.calls[0]["assets"]
     assert [asset.id for asset in provider_assets] == expected_sequence

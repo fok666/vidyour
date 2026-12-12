@@ -16,6 +16,10 @@ from app.providers.audio import get_audio_providers, search_audio_catalog
 _TRACK_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
+def _is_allowed_license(value: str) -> bool:
+    return value == "CC0" or "creativecommons.org/publicdomain/" in value
+
+
 def _secure_provider_writer(
     path: str | Path, content: bytes, *, root: str | Path
 ) -> None:
@@ -93,6 +97,10 @@ def create_audio_catalog_router(
             ) from exc
         if track is None:
             raise HTTPException(status_code=404, detail="Audio track not found")
+        if not _is_allowed_license(track.license or ""):
+            raise HTTPException(
+                status_code=422, detail="Only CC0 or public-domain audio can be used"
+            )
 
         data_dir = Path(configured_settings.data_dir).resolve()
         configured_settings.ensure_data_dirs()

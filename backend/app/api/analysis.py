@@ -129,6 +129,7 @@ def run_analysis(
         "suggested_sequence": sequence,
         "visual_parts": len(visual_parts),
         "audio_parts": len(audio_parts),
+        "ai_provider": app_settings.capabilities()["active_ai_provider"],
     }
 
 

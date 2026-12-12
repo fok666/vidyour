@@ -316,6 +316,19 @@ describe('apiClient', () => {
     await expect(apiClient.deleteProject('p1')).resolves.toBeUndefined();
   });
 
+  it('deleteMedia resolves to the removed_clips count the server returns', async () => {
+    // GIVEN a fetch fake answering DELETE /api/media/a1 with 200 {"removed_clips": 2}
+    const fetchMock = stubFetch({ removed_clips: 2 });
+    const apiClient = await loadClient();
+
+    // WHEN
+    const result = await apiClient.deleteMedia('a1');
+
+    // THEN
+    expect(result).toEqual({ removed_clips: 2 });
+    expect(requestOf(fetchMock)).toMatchObject({ method: 'DELETE', path: '/api/media/a1' });
+  });
+
   it('uploadMedia rejects with the backend detail on HTTP 400', async () => {
     stubFetch({ detail: 'Unsupported file extension .exe' }, 400);
     const apiClient = await loadClient();

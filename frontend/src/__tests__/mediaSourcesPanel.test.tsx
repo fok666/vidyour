@@ -11,7 +11,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MediaSourcesPanel } from '../components/MediaSourcesPanel';
 import { useStudioStore } from '../store/useStudioStore';
-import type { Capabilities, Job, MediaAsset, Project } from '../types/studio';
+import type {
+  Capabilities,
+  Composition,
+  DetectedPart,
+  Job,
+  MediaAsset,
+  Project,
+  TimelineVisualClip,
+} from '../types/studio';
 
 const NOW = '2026-11-22T00:00:00Z';
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth?scope=photospicker';
@@ -98,6 +106,8 @@ let googleConnected: boolean;
 let googleConfigured: boolean;
 let uploadFailure: boolean;
 let deleteFailure: boolean;
+/** removed_clips the DELETE answers with; null answers 204 with no body. */
+let deleteRemovedClips: number | null;
 let importFailure: boolean;
 let mediaListResponse: MediaAsset[];
 let serverProject: Project;
@@ -141,6 +151,7 @@ function installFetch(): void {
       }
       if (method === 'DELETE' && path.endsWith('/media/a1')) {
         if (deleteFailure) return jsonResponse({ detail: 'Delete failed' }, 500);
+        if (deleteRemovedClips !== null) return jsonResponse({ removed_clips: deleteRemovedClips });
         return jsonResponse(null, 204);
       }
       if (method === 'GET' && path.endsWith('/api/projects/p1')) {
@@ -176,6 +187,7 @@ describe('MediaSourcesPanel', () => {
     googleConnected = false;
     uploadFailure = false;
     deleteFailure = false;
+    deleteRemovedClips = null;
     importFailure = false;
     mediaListResponse = [];
     serverProject = makeProject();
@@ -592,5 +604,138 @@ describe('MediaSourcesPanel', () => {
     await waitFor(() => {
       expect(useStudioStore.getState().project?.bpm).toBeNull();
     });
+  });
+
+  describe('media delete message and store pruning (R8)', () => {
+    const REMOVAL_MESSAGE_FOR_BEACH = (tail: string) => `Removed "beach.mp4"${tail}`;
+
+    function makeVideoClip(id: string, assetId: string, startSec: number): TimelineVisualClip {
+      return {
+        id,
+        asset_id: assetId,
+        part_id: null,
+        kind: 'video',
+        start_sec: startSec,
+        duration_sec: 2,
+        trim_start_sec: 0,
+        speed: 1,
+        transition_in: 'none',
+        transition_duration_sec: 0,
+        ken_burns: 'none',
+        color_preset: 'original',
+        volume: 1,
+        muted: false,
+        fade_in_sec: 0,
+        fade_out_sec: 0,
+      };
+    }
+
+    function makePart(id: string, assetId: string): DetectedPart {
+      return {
+        id,
+        project_id: 'p1',
+        asset_id: assetId,
+        part_type: 'visual_clip',
+        start_sec: 0,
+        end_sec: 2,
+        beat_length: null,
+        label: 'part',
+        score: 0.9,
+        ai_reason: 'reason',
+        suggested_effect: 'none',
+      };
+    }
+
+    async function deleteBeach(): Promise<void> {
+      render(<MediaSourcesPanel windowOpen={openSpy as unknown as typeof window.open} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete beach.mp4' }));
+    }
+
+    it('shows the plural message and drops the asset when the server removed 2 clips', async () => {
+      // GIVEN asset beach.mp4 listed in the panel and DELETE answering 200 {"removed_clips": 2}
+      useStudioStore.setState({ assets: [makeAsset({ filename: 'beach.mp4' })] });
+      deleteRemovedClips = 2;
+
+      // WHEN the user clicks 'Delete beach.mp4'
+      await deleteBeach();
+
+      // THEN the panel shows the message and no longer lists beach.mp4
+      const status = await screen.findByRole('status');
+      expect(status.textContent).toBe(
+        'Removed "beach.mp4" and 2 timeline clips that used it.',
+      );
+      expect(screen.queryByText('beach.mp4')).toBeNull();
+    });
+
+    it('shows the singular message when the server removed 1 clip', async () => {
+      // GIVEN DELETE answering 200 {"removed_clips": 1}
+      useStudioStore.setState({ assets: [makeAsset({ filename: 'beach.mp4' })] });
+      deleteRemovedClips = 1;
+
+      // WHEN the user clicks 'Delete beach.mp4'
+      await deleteBeach();
+
+      // THEN the panel shows the singular message
+      const status = await screen.findByRole('status');
+      expect(status.textContent).toBe('Removed "beach.mp4" and 1 timeline clip that used it.');
+    });
+
+    it('shows the short message when the server removed 0 clips', async () => {
+      // GIVEN DELETE answering 200 {"removed_clips": 0}
+      useStudioStore.setState({ assets: [makeAsset({ filename: 'beach.mp4' })] });
+      deleteRemovedClips = 0;
+
+      // WHEN the user clicks 'Delete beach.mp4'
+      await deleteBeach();
+
+      // THEN the panel shows the short message
+      const status = await screen.findByRole('status');
+      expect(status.textContent).toBe(REMOVAL_MESSAGE_FOR_BEACH('.'));
+    });
+
+    it('prunes the store composition and parts of the deleted asset', async () => {
+      // GIVEN a store composition with clips V-1 (beach.mp4) and V-3 (city.mp4)
+      // and parts P-1 of beach.mp4 and P-2 of city.mp4
+      const composition: Composition = {
+        project_id: 'p1',
+        snap_subdivision: 'beat',
+        video_clips: [makeVideoClip('V-1', 'a1', 0), makeVideoClip('V-3', 'a2', 2)],
+        audio_clips: [],
+        updated_at: NOW,
+      };
+      useStudioStore.setState({
+        assets: [
+          makeAsset({ id: 'a1', filename: 'beach.mp4' }),
+          makeAsset({ id: 'a2', filename: 'city.mp4' }),
+        ],
+        composition,
+        parts: [makePart('P-1', 'a1'), makePart('P-2', 'a2')],
+      });
+      deleteRemovedClips = 1;
+
+      // WHEN the user deletes beach.mp4 and the DELETE returns
+      await deleteBeach();
+      await waitFor(() => expect(screen.queryByText('beach.mp4')).toBeNull());
+
+      // THEN the store composition lists only V-3 and the store parts list only P-2
+      const state = useStudioStore.getState();
+      expect(state.composition?.video_clips.map((clip) => clip.id)).toEqual(['V-3']);
+      expect(state.parts.map((part) => part.id)).toEqual(['P-2']);
+    });
+  });
+
+  it('tells the person in the upload area that they are responsible for the rights to uploaded audio', () => {
+    // GIVEN project 'Demo' open in the media panel
+    const { container } = render(
+      <MediaSourcesPanel windowOpen={openSpy as unknown as typeof window.open} />,
+    );
+
+    // WHEN the panel renders its upload area
+    const dropzone = container.querySelector('.media-sources-dropzone') as HTMLElement;
+
+    // THEN the upload area shows the rights text
+    expect(dropzone.textContent).toContain(
+      'You are responsible for the rights to audio you upload. Only audio catalog tracks are checked for a CC0 or public-domain license.',
+    );
   });
 });

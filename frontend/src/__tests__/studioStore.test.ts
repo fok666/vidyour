@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apiClient } from '../api/client';
-import { useStudioStore } from '../store/useStudioStore';
+import { createStudioStore, useStudioStore } from '../store/useStudioStore';
 import type {
   Composition,
   DetectedPart,
@@ -773,5 +773,183 @@ describe('useStudioStore with a project that has no BPM', () => {
 
     // THEN the clip keeps the exact requested start instead of snapping to a 120 BPM beat
     expect(clipById('v1')?.start_sec).toBe(1.23);
+  });
+});
+
+function makePart(overrides: Partial<DetectedPart> = {}): DetectedPart {
+  return {
+    id: 'P-1',
+    project_id: 'p1',
+    asset_id: 'beach',
+    part_type: 'visual_clip',
+    start_sec: 0,
+    end_sec: 2,
+    beat_length: null,
+    label: 'part',
+    score: 0.9,
+    ai_reason: 'reason',
+    suggested_effect: 'none',
+    ...overrides,
+  };
+}
+
+describe('useStudioStore removeAsset', () => {
+  const REMOVED_AT = '2026-12-01T10:00:00.000Z';
+
+  function makeRemovalStore(state: Record<string, unknown>) {
+    // apiClient is stubbed: removeAsset makes no request
+    const store = createStudioStore({} as typeof apiClient, () => Date.parse(REMOVED_AT));
+    store.setState({ project: makeProject(), ...state });
+    return store;
+  }
+
+  it('drops the asset and every clip that uses it from the composition', () => {
+    // GIVEN assets beach and city and video clips V-1 and V-2 (beach) and V-3 (city)
+    const store = makeRemovalStore({
+      assets: [
+        makeAsset({ id: 'beach', filename: 'beach.mp4' }),
+        makeAsset({ id: 'city', filename: 'city.mp4' }),
+      ],
+      composition: makeComposition({
+        video_clips: [
+          makeVisualClip({ id: 'V-1', asset_id: 'beach' }),
+          makeVisualClip({ id: 'V-2', asset_id: 'beach', start_sec: 2 }),
+          makeVisualClip({ id: 'V-3', asset_id: 'city', start_sec: 4 }),
+        ],
+      }),
+    });
+
+    // WHEN
+    store.getState().removeAsset('beach');
+
+    // THEN
+    const state = store.getState();
+    expect(state.composition?.video_clips.map((c) => c.id)).toEqual(['V-3']);
+    expect(state.assets.map((a) => a.id)).toEqual(['city']);
+  });
+
+  it('stamps updated_at and records no undo entry when clips were removed', () => {
+    // GIVEN a composition with one clip of asset beach
+    const store = makeRemovalStore({
+      assets: [makeAsset({ id: 'beach' })],
+      composition: makeComposition({
+        video_clips: [makeVisualClip({ id: 'V-1', asset_id: 'beach' })],
+      }),
+    });
+
+    // WHEN
+    store.getState().removeAsset('beach');
+
+    // THEN
+    expect(store.getState().composition?.updated_at).toBe(REMOVED_AT);
+    expect(store.getState().history).toEqual([]);
+  });
+
+  it('drops every part of the asset and keeps parts of other assets', () => {
+    // GIVEN visual parts of beach (P-1) and city (P-2) and an audio_segment part of beach (P-3)
+    const store = makeRemovalStore({
+      assets: [makeAsset({ id: 'beach' }), makeAsset({ id: 'city' })],
+      parts: [
+        makePart({ id: 'P-1', asset_id: 'beach', part_type: 'visual_clip' }),
+        makePart({ id: 'P-2', asset_id: 'city', part_type: 'visual_clip' }),
+        makePart({ id: 'P-3', asset_id: 'beach', part_type: 'audio_segment' }),
+      ],
+      composition: makeComposition(),
+    });
+
+    // WHEN
+    store.getState().removeAsset('beach');
+
+    // THEN
+    expect(store.getState().parts.map((p) => p.id)).toEqual(['P-2']);
+  });
+
+  it('drops audio clips of the asset and clears the selection when the selected clip was removed', () => {
+    // GIVEN audio clip A-1 (song) and video clip V-3 (city) with A-1 selected
+    const store = makeRemovalStore({
+      assets: [
+        makeAsset({ id: 'song', kind: 'audio', filename: 'song.mp3' }),
+        makeAsset({ id: 'city' }),
+      ],
+      composition: makeComposition({
+        audio_clips: [makeAudioClip({ id: 'A-1', asset_id: 'song' })],
+        video_clips: [makeVisualClip({ id: 'V-3', asset_id: 'city' })],
+      }),
+      selectedClipId: 'A-1',
+    });
+
+    // WHEN
+    store.getState().removeAsset('song');
+
+    // THEN
+    const state = store.getState();
+    expect(state.composition?.audio_clips).toEqual([]);
+    expect(state.composition?.video_clips.map((c) => c.id)).toEqual(['V-3']);
+    expect(state.selectedClipId).toBeNull();
+  });
+
+  it('leaves the composition object untouched when no clip uses the asset', () => {
+    // GIVEN a composition whose clips all belong to city, with V-3 selected
+    const composition = makeComposition({
+      video_clips: [makeVisualClip({ id: 'V-3', asset_id: 'city' })],
+    });
+    const store = makeRemovalStore({
+      assets: [makeAsset({ id: 'beach' }), makeAsset({ id: 'city' })],
+      composition,
+      selectedClipId: 'V-3',
+    });
+
+    // WHEN an asset without clips is removed
+    store.getState().removeAsset('beach');
+
+    // THEN the asset is gone but the composition keeps its identity and updated_at
+    const state = store.getState();
+    expect(state.assets.map((a) => a.id)).toEqual(['city']);
+    expect(state.composition).toBe(composition);
+    expect(state.composition?.updated_at).toBe(NOW);
+    expect(state.selectedClipId).toBe('V-3');
+  });
+
+  it('keeps the selection when a different clip than the removed ones is selected', () => {
+    // GIVEN clips V-1 (beach) and V-3 (city) with V-3 selected
+    const store = makeRemovalStore({
+      assets: [makeAsset({ id: 'beach' }), makeAsset({ id: 'city' })],
+      composition: makeComposition({
+        video_clips: [
+          makeVisualClip({ id: 'V-1', asset_id: 'beach' }),
+          makeVisualClip({ id: 'V-3', asset_id: 'city', start_sec: 2 }),
+        ],
+      }),
+      selectedClipId: 'V-3',
+    });
+
+    // WHEN beach is removed
+    store.getState().removeAsset('beach');
+
+    // THEN V-1 is gone and the selection on the surviving clip stays
+    const state = store.getState();
+    expect(state.composition?.video_clips.map((c) => c.id)).toEqual(['V-3']);
+    expect(state.selectedClipId).toBe('V-3');
+  });
+
+  it('still prunes assets and parts when there is no composition', () => {
+    // GIVEN assets and parts but composition null
+    const store = makeRemovalStore({
+      assets: [makeAsset({ id: 'beach' }), makeAsset({ id: 'city' })],
+      parts: [
+        makePart({ id: 'P-1', asset_id: 'beach' }),
+        makePart({ id: 'P-2', asset_id: 'city' }),
+      ],
+      composition: null,
+    });
+
+    // WHEN
+    store.getState().removeAsset('beach');
+
+    // THEN
+    const state = store.getState();
+    expect(state.composition).toBeNull();
+    expect(state.assets.map((a) => a.id)).toEqual(['city']);
+    expect(state.parts.map((p) => p.id)).toEqual(['P-2']);
   });
 });

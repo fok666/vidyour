@@ -215,7 +215,8 @@ def test_deleting_the_asset_that_set_the_bpm_resets_it_to_null(rig):
 
     deleted = rig.client.delete(f"/api/media/{setter['id']}")
 
-    assert deleted.status_code == 204
+    assert deleted.status_code == 200
+    assert deleted.json() == {"removed_clips": 0}
     assert get_project(rig, project["id"])["bpm"] is None
 
 
