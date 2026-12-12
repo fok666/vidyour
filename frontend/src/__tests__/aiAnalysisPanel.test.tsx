@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AiAnalysisPanel } from '../components/AiAnalysisPanel';
 import { useStudioStore } from '../store/useStudioStore';
-import type { DetectedPart, Job, Project } from '../types/studio';
+import type { Capabilities, DetectedPart, Job, Project } from '../types/studio';
 
 const NOW = '2026-11-22T00:00:00Z';
 
@@ -21,6 +21,22 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     suggested_sequence: [],
     created_at: NOW,
     updated_at: NOW,
+    ...overrides,
+  };
+}
+
+function makeCapabilities(overrides: Partial<Capabilities> = {}): Capabilities {
+  return {
+    google_photos: false,
+    gemini: false,
+    bedrock: false,
+    jamendo: false,
+    freesound: false,
+    s3: false,
+    active_ai_provider: 'local',
+    requested_ai_provider: 'local',
+    ai_fallback: false,
+    storage_backend: 'local',
     ...overrides,
   };
 }
@@ -121,7 +137,7 @@ describe('AiAnalysisPanel', () => {
     pollError = null;
     updateProjectError = null;
     installFetch();
-    useStudioStore.setState({ project: makeProject(), jobs: {} });
+    useStudioStore.setState({ project: makeProject(), jobs: {}, capabilities: null });
   });
 
   afterEach(() => {
@@ -129,7 +145,7 @@ describe('AiAnalysisPanel', () => {
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    useStudioStore.setState({ project: null, jobs: {} });
+    useStudioStore.setState({ project: null, jobs: {}, capabilities: null });
   });
 
   it('updates project.ai_context in the store when typing Additional AI Context', async () => {
@@ -392,5 +408,96 @@ describe('AiAnalysisPanel', () => {
     // THEN
     expect((await screen.findByRole('alert')).textContent).toContain('Could not save guidance');
     expect(useStudioStore.getState().project?.ai_context).toBe('Save this guidance');
+  });
+
+  it('shows the fallback notice and no provider line when the requested provider is not configured', () => {
+    // GIVEN
+    useStudioStore.setState({
+      capabilities: makeCapabilities({
+        active_ai_provider: 'local',
+        requested_ai_provider: 'gemini',
+        ai_fallback: true,
+      }),
+    });
+
+    // WHEN
+    render(<AiAnalysisPanel />);
+
+    // THEN
+    expect(
+      screen.getByText('AI provider "gemini" is not configured. Using the built-in heuristic.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^AI provider:/)).toBeNull();
+  });
+
+  it('shows the picked provider with an (auto) suffix when AI_PROVIDER is auto', () => {
+    // GIVEN
+    useStudioStore.setState({
+      capabilities: makeCapabilities({
+        gemini: true,
+        active_ai_provider: 'gemini',
+        requested_ai_provider: 'auto',
+        ai_fallback: false,
+      }),
+    });
+
+    // WHEN
+    render(<AiAnalysisPanel />);
+
+    // THEN
+    expect(screen.getByText('AI provider: gemini (auto)')).toBeTruthy();
+    expect(screen.queryByText(/is not configured/)).toBeNull();
+  });
+
+  it('names the heuristic with an (auto) suffix when auto picked the local provider', () => {
+    // GIVEN
+    useStudioStore.setState({
+      capabilities: makeCapabilities({
+        active_ai_provider: 'local',
+        requested_ai_provider: 'auto',
+        ai_fallback: false,
+      }),
+    });
+
+    // WHEN
+    render(<AiAnalysisPanel />);
+
+    // THEN
+    expect(screen.getByText('AI provider: heuristic (auto)')).toBeTruthy();
+  });
+
+  it('names the local provider as heuristic when it was requested explicitly', () => {
+    // GIVEN
+    useStudioStore.setState({
+      capabilities: makeCapabilities({
+        active_ai_provider: 'local',
+        requested_ai_provider: 'local',
+        ai_fallback: false,
+      }),
+    });
+
+    // WHEN
+    render(<AiAnalysisPanel />);
+
+    // THEN
+    expect(screen.getByText('AI provider: heuristic')).toBeTruthy();
+  });
+
+  it('shows the active provider name when bedrock was requested and is configured', () => {
+    // GIVEN
+    useStudioStore.setState({
+      capabilities: makeCapabilities({
+        bedrock: true,
+        active_ai_provider: 'bedrock',
+        requested_ai_provider: 'bedrock',
+        ai_fallback: false,
+      }),
+    });
+
+    // WHEN
+    render(<AiAnalysisPanel />);
+
+    // THEN
+    expect(screen.getByText('AI provider: bedrock')).toBeTruthy();
   });
 });

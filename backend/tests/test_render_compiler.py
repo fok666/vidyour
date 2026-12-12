@@ -1,4 +1,5 @@
 import io
+import re
 import subprocess
 from pathlib import Path
 
@@ -80,6 +81,7 @@ def make_visual(
     color_preset="original",
     volume=1.0,
     muted=False,
+    trim_start_sec=0.0,
 ):
     return TimelineVisualClip(
         id=clip_id,
@@ -88,7 +90,7 @@ def make_visual(
         kind=kind,
         start_sec=start_sec,
         duration_sec=duration_sec,
-        trim_start_sec=0.0,
+        trim_start_sec=trim_start_sec,
         speed=speed,
         transition_in=transition_in,
         transition_duration_sec=transition_duration_sec,
@@ -177,7 +179,8 @@ def test_gap_video_speed_photo_kenburns_normalization_in_filter_complex():
 
     fc = plan.filter_complex
     assert "color=c=black:s=1280x720:r=30:d=1.0" in fc, fc
-    assert "setpts=(PTS-STARTPTS)/1.5" in fc, fc
+    assert "/1.5" not in fc, fc
+    assert "trim=start=0.0:duration=2.0" in fc, fc
     zoom_in_expression = "zoompan=z='min(1+0.2*on/60,1.2)'"
     zoom_out_expression = "zoompan=z='max(1.2-0.2*on/60,1)'"
     assert zoom_in_expression in fc, fc
@@ -221,43 +224,37 @@ def test_cool_vivid_and_vignette_color_presets_emit_exact_filters(color_preset, 
     assert expected_filter in filter_complex, (expected_filter, filter_complex)
 
 
-# Behavior 2: explicit wipe_left transition.
-def test_wipe_left_transition_emits_wipeleft_xfade():
+# R7: stored transitions and speeds are ignored; every join is a hard cut.
+def test_stored_transition_and_speed_do_not_change_the_seamless_flow_plan():
+    assets = by_id(make_asset("v1", "video"), make_asset("v2", "video"))
+
+    def plan_for(c2):
+        composition = make_composition([make_visual("c1", "v1", 0.0, 2.0), c2])
+        return build_render_plan(
+            make_project("seamless_flow", bpm=120.0), composition, assets, OUTPUT_PATH
+        )
+
+    plan_a = plan_for(
+        make_visual(
+            "c2", "v2", 2.0, 2.0, speed=2.0, transition_in="crossfade", transition_duration_sec=0.5
+        )
+    )
+    plan_b = plan_for(
+        make_visual(
+            "c2", "v2", 2.0, 2.0, speed=1.0, transition_in="none", transition_duration_sec=0.0
+        )
+    )
+
+    assert plan_a.command == plan_b.command, (plan_a.command, plan_b.command)
+    assert "xfade" not in plan_a.filter_complex, plan_a.filter_complex
+
+
+def test_wipe_left_transition_is_ignored_and_clips_join_with_concat():
     plan = two_adjacent_plan("high_energy", transition_in="wipe_left", transition_duration_sec=0.5)
 
-    assert "xfade=transition=wipeleft:duration=0.5:offset=1.5" in plan.filter_complex, plan.filter_complex
-
-
-def test_transition_duration_is_clamped_to_shorter_adjacent_clip():
-    assets = by_id(make_asset("v1", "video"), make_asset("v2", "video"))
-    composition = make_composition(
-        [
-            make_visual("c1", "v1", 0.0, 0.5),
-            make_visual(
-                "c2",
-                "v2",
-                0.5,
-                2.0,
-                transition_in="wipe_left",
-                transition_duration_sec=1.25,
-            ),
-        ]
-    )
-
-    plan = build_render_plan(make_project("high_energy"), composition, assets, OUTPUT_PATH)
-
-    assert "tpad=stop_mode=clone:stop_duration=1.0" in plan.filter_complex, plan.filter_complex
-    assert "trim=duration=1.0" in plan.filter_complex, plan.filter_complex
-    assert "xfade=transition=wipeleft:duration=0.5:offset=0.5" in plan.filter_complex
-
-
-def test_transition_at_or_below_epsilon_is_rendered_as_a_hard_cut():
-    plan = two_adjacent_plan(
-        "high_energy", transition_in="wipe_left", transition_duration_sec=0.0005
-    )
-
-    assert "concat=n=2:v=1:a=0" in plan.filter_complex, plan.filter_complex
-    assert "xfade" not in plan.filter_complex, plan.filter_complex
+    fc = plan.filter_complex
+    assert "xfade" not in fc, fc
+    assert "[v0][v1]concat=n=2:v=1:a=0" in fc, fc
 
 
 def test_unknown_visual_asset_is_rejected_before_render_command_is_built():
@@ -327,13 +324,6 @@ def test_photo_pan_lr_uses_horizontal_zoompan_instead_of_static_photo_filters():
     assert "crop=1280:720" not in plan.filter_complex
 
 
-# Behavior 3: seamless_flow auto half-beat crossfade.
-def test_seamless_flow_auto_inserts_half_beat_crossfade():
-    plan = two_adjacent_plan("seamless_flow", transition_in="none")
-
-    assert "xfade=transition=fade:duration=0.25:offset=1.75" in plan.filter_complex, plan.filter_complex
-
-
 # Behavior 4: hard cuts use concat.
 def test_high_energy_hard_cut_uses_concat_without_xfade():
     plan = two_adjacent_plan("high_energy", transition_in="none")
@@ -363,7 +353,7 @@ def test_audio_graph_trims_tempos_fades_delays_mixes_and_limits():
     fc = plan.filter_complex
     for expected in (
         "atrim",
-        "atempo=1.5",
+        "atrim=start=0.0:duration=4.0",
         "volume=0.8",
         "afade=t=in:st=0:d=0.5",
         "afade=t=out:st=2.25:d=0.75",
@@ -373,6 +363,7 @@ def test_audio_graph_trims_tempos_fades_delays_mixes_and_limits():
         "alimiter=limit=0.95",
     ):
         assert expected in fc, (expected, fc)
+    assert "atempo" not in fc, fc
 
 
 # Behavior 6: silent fallback.
@@ -604,22 +595,100 @@ def test_execute_render_plan_accepts_progress_output_without_callback():
     assert result == OUTPUT_PATH
 
 
-def test_audio_outlasting_video_adds_black_filler_to_timeline_end():
+def test_audio_past_the_last_v1_clip_is_cut_and_adds_no_black_filler():
     assets = by_id(
         make_asset("v1", "video"),
-        make_asset("a1", "audio", duration_sec=10.0),
+        make_asset("a1", "audio", duration_sec=30.0),
     )
     composition = make_composition(
-        [make_visual("c1", "v1", 0.0, 2.0)],
-        [make_audio("ac1", "a1", 0.0, 5.0)],
+        [make_visual("c1", "v1", 0.0, 4.0)],
+        [make_audio("ac1", "a1", 0.0, 20.0)],
     )
 
     plan = build_render_plan(make_project("high_energy"), composition, assets, OUTPUT_PATH)
 
-    assert plan.total_duration_sec == 5.0
-    graph_parts = plan.filter_complex.split(";")
-    assert (
-        "color=c=black:s=1280x720:r=30:d=3.0,format=yuv420p,setsar=1,settb=AVTB[v1]"
-        in graph_parts
+    assert plan.total_duration_sec == 4.0
+    command = plan.command
+    assert any(
+        command[i] == "-t" and command[i + 1] == "4.0" for i in range(len(command) - 1)
+    ), command
+    assert "atrim=duration=4.0[amixed]" in plan.filter_complex, plan.filter_complex
+    assert "color=c=black" not in plan.filter_complex, plan.filter_complex
+
+
+# R7: a clip's own audio is trimmed at source speed, with no tempo change.
+def test_video_clip_trim_and_audio_ignore_stored_speed():
+    asset = make_asset("v1", "video", has_audio=True)
+    composition = make_composition(
+        [make_visual("c1", "v1", 0.0, 2.0, speed=2.0, trim_start_sec=1.0)]
     )
-    assert "[v0][v1]concat=n=2:v=1:a=0[vj1]" in graph_parts
+
+    plan = build_render_plan(make_project("high_energy"), composition, by_id(asset), OUTPUT_PATH)
+
+    fc = plan.filter_complex
+    assert re.search(
+        r"\[0:v\]trim=start=1\.0:duration=2\.0,setpts=PTS-STARTPTS[,\[]", fc
+    ), fc
+    assert "atrim=start=1.0:duration=2.0" in fc, fc
+    assert "atempo" not in fc, fc
+    assert "/2.0" not in fc, fc
+
+
+# R7: the perfect-loop post-pass keeps its own xfade and runs on the new length.
+def test_perfect_loop_ignores_clip_crossfade_and_keeps_only_its_own_xfade():
+    assets = by_id(make_asset("v1", "video"), make_asset("v2", "video"))
+    composition = make_composition(
+        [
+            make_visual("c1", "v1", 0.0, 2.0),
+            make_visual("c2", "v2", 2.0, 2.0, transition_in="crossfade"),
+        ]
+    )
+
+    plan = build_render_plan(make_project("perfect_loop", bpm=120.0), composition, assets, OUTPUT_PATH)
+
+    fc = plan.filter_complex
+    assert fc.count("xfade") == 1, fc
+    assert "[lvtail][lvhead]xfade" in fc, fc
+    assert plan.total_duration_sec == 3.75
+
+
+# R9: frame snapping keeps per-clip rounding from adding up.
+def _end_frames(chains):
+    return [int(n) for chain in chains for n in re.findall(r"trim=end_frame=(\d+)", chain)]
+
+
+def test_forty_end_to_end_clips_snap_to_frames_that_sum_to_the_timeline_length():
+    asset = make_asset("v1", "video")
+    composition = make_composition(
+        [make_visual(f"c{k}", "v1", 0.37 * k, 0.37) for k in range(40)]
+    )
+
+    plan = build_render_plan(make_project("high_energy"), composition, by_id(asset), OUTPUT_PATH)
+
+    chains = [part for part in plan.filter_complex.split(";") if re.match(r"\[\d+:v\]", part)]
+    assert len(chains) == 40, plan.filter_complex
+    frames = _end_frames(chains)
+    assert len(frames) == 40, frames
+    assert all(n in (11, 12) for n in frames), frames
+    assert frames[:3] == [11, 11, 11], frames
+    assert sum(frames) == 444 == round(14.8 * 30), frames
+    assert plan.total_duration_sec == pytest.approx(14.8, abs=1e-6)
+
+
+def test_clip_and_black_gap_are_cut_to_frame_counts_from_rounded_boundaries():
+    assets = by_id(make_asset("v1", "video"), make_asset("v2", "video"))
+    composition = make_composition(
+        [make_visual("c1", "v1", 0.0, 1.0), make_visual("c2", "v2", 1.37, 0.63)]
+    )
+
+    plan = build_render_plan(make_project("high_energy"), composition, assets, OUTPUT_PATH)
+
+    parts = plan.filter_complex.split(";")
+    first = [p for p in parts if p.startswith("[0:v]")]
+    gap = [p for p in parts if "color=c=black" in p]
+    second = [p for p in parts if p.startswith("[1:v]")]
+    assert len(first) == len(gap) == len(second) == 1, plan.filter_complex
+    assert "trim=end_frame=30" in first[0], first[0]
+    assert "trim=end_frame=11" in gap[0], gap[0]
+    assert "trim=end_frame=19" in second[0], second[0]
+    assert float(re.search(r":d=([0-9.]+)", gap[0]).group(1)) == pytest.approx(11 / 30, abs=1e-3)

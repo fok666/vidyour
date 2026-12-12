@@ -175,6 +175,8 @@ def test_capabilities_and_project_crud_use_context_and_real_sqlite(client):
         "s3": False,
         "active_ai_provider": "local",
         "storage_backend": "local",
+        "requested_ai_provider": "local",
+        "ai_fallback": False,
     }
 
     created = _project(client)
@@ -713,7 +715,8 @@ def test_media_delete_keeps_private_paths_and_survives_file_cleanup_errors(
     )
     rig.repository.create_media_asset(asset)
     invalid_path_delete = client.delete(f"/api/media/{asset.id}")
-    assert invalid_path_delete.status_code == 204
+    assert invalid_path_delete.status_code == 200
+    assert invalid_path_delete.json() == {"removed_clips": 0}
     assert private.read_text() == "private"
 
     media_file = rig.settings.data_dir / "assets" / "cannot-delete.png"
@@ -733,8 +736,8 @@ def test_media_delete_keeps_private_paths_and_survives_file_cleanup_errors(
     monkeypatch.setattr(Path, "unlink", fail_unlink)
     failed_cleanup = client.delete(f"/api/media/{second_asset.id}")
 
-    assert failed_cleanup.status_code == 204
-    assert failed_cleanup.content == b""
+    assert failed_cleanup.status_code == 200
+    assert failed_cleanup.json() == {"removed_clips": 0}
     assert rig.repository.get_media_asset(second_asset.id) is None
     assert media_file.read_bytes() == b"image"
 
@@ -794,7 +797,8 @@ def test_media_list_delete_and_file_cleanup_use_real_repository(rig, client):
     assert listed.status_code == 200
     assert {asset["filename"] for asset in listed.json()} == {"clip.mp4", "pic.png"}
     deleted = client.delete("/api/media/clip-asset")
-    assert deleted.status_code == 204
+    assert deleted.status_code == 200
+    assert deleted.json() == {"removed_clips": 0}
     assert client.get(f"/api/projects/{project['id']}/media").json() == [
         assets[1].model_dump()
     ]
@@ -1445,7 +1449,7 @@ def test_remote_audio_import_resolves_id_and_uses_stubbed_provider_download(
                                 "duration": 40,
                                 "audio": "https://prod-1.storage.jamendo.com/preview",
                                 "audiodownload": f"https://prod-1.storage.jamendo.com/{track_id}.wav",
-                                "license_ccurl": "https://creativecommons.org/licenses/by/4.0/",
+                                "license_ccurl": "https://creativecommons.org/publicdomain/zero/1.0/",
                             }
                         ]
                     },

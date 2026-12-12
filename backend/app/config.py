@@ -125,6 +125,9 @@ class Settings(BaseSettings):
             "s3": s3,
             "active_ai_provider": active_ai_provider,
             "storage_backend": "s3" if s3 else "local",
+            "requested_ai_provider": requested_provider,
+            "ai_fallback": requested_provider not in ("auto", "local")
+            and active_ai_provider == "local",
         }
 
     def ensure_data_dirs(self, mkdir: Any = None) -> None:

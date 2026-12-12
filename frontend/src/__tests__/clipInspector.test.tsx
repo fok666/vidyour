@@ -200,18 +200,6 @@ describe('ClipInspector', () => {
     expect(emitted).toEqual([{ duration_sec: 3 }]);
   });
 
-  it('updates transition_in from the transition dropdown', () => {
-    setup({ transition_in: 'none' });
-    change(screen.getByLabelText(/^transition(?! duration)/i), 'crossfade');
-    expect(storedClip().transition_in).toBe('crossfade');
-  });
-
-  it('updates transition_duration_sec from the Transition Duration input', () => {
-    setup({ transition_in: 'crossfade', transition_duration_sec: 0.5 });
-    change(screen.getByLabelText(/transition duration/i), '0.75');
-    expect(storedClip().transition_duration_sec).toBe(0.75);
-  });
-
   it('updates ken_burns from the Ken Burns dropdown on a photo clip', () => {
     setup({ kind: 'photo', ken_burns: 'none' });
     change(screen.getByLabelText(/ken burns/i), 'pan_lr');
@@ -224,9 +212,20 @@ describe('ClipInspector', () => {
     expect(storedClip().color_preset).toBe('warm');
   });
 
-  it('updates speed from the Speed input on a video clip', () => {
-    setup({ kind: 'video', speed: 1.0 });
-    change(screen.getByLabelText(/speed/i), '1.5');
-    expect(storedClip().speed).toBe(1.5);
+  it('shows no Transition, Transition Duration or Speed control on a video clip', () => {
+    setup({ kind: 'video', speed: 1, transition_in: 'none' });
+    expect(screen.queryAllByLabelText(/transition/i)).toHaveLength(0);
+    expect(screen.queryAllByLabelText(/transition duration/i)).toHaveLength(0);
+    expect(screen.queryAllByLabelText(/speed/i)).toHaveLength(0);
+    expect(screen.queryAllByLabelText(/trim offset/i)).toHaveLength(1);
+    expect(screen.queryAllByLabelText(/color look/i)).toHaveLength(1);
+  });
+
+  it('shows no Transition or Transition Duration control on a photo clip with a stored crossfade', () => {
+    setup({ kind: 'photo', transition_in: 'crossfade', transition_duration_sec: 0.5 });
+    expect(screen.queryAllByLabelText(/transition/i)).toHaveLength(0);
+    expect(screen.queryAllByLabelText(/transition duration/i)).toHaveLength(0);
+    expect(screen.queryAllByLabelText(/ken burns/i)).toHaveLength(1);
+    expect(screen.queryAllByLabelText(/color look/i)).toHaveLength(1);
   });
 });

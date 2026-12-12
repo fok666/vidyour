@@ -4,6 +4,7 @@ import io
 import mimetypes
 import shutil
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -263,6 +264,30 @@ def _parse_range(value: str, size: int) -> tuple[int, int]:
     return start, min(end, size - 1)
 
 
+def _remove_asset_clips(repo: Any, project_id: str, asset_id: str) -> int:
+    """Drop every stored timeline clip of the asset; return how many were removed."""
+    composition = repo.get_composition(project_id)
+    if composition is None:
+        return 0
+    video_clips = [c for c in composition.video_clips if c.asset_id != asset_id]
+    audio_clips = [c for c in composition.audio_clips if c.asset_id != asset_id]
+    removed = (
+        len(composition.video_clips) - len(video_clips)
+        + len(composition.audio_clips) - len(audio_clips)
+    )
+    if removed > 0:
+        repo.save_composition(
+            composition.model_copy(
+                update={
+                    "video_clips": video_clips,
+                    "audio_clips": audio_clips,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+        )
+    return removed
+
+
 def create_media_router(
     repository: Any = None,
     app_settings: Any = None,
@@ -371,8 +396,8 @@ def create_media_router(
             raise HTTPException(status_code=404, detail="Project not found")
         return [asset.model_dump() for asset in repo.list_media_assets(project_id)]
 
-    @api.delete("/media/{asset_id}", status_code=204)
-    def delete_media(asset_id: str) -> Response:
+    @api.delete("/media/{asset_id}")
+    def delete_media(asset_id: str) -> dict[str, int]:
         if repo is None:
             raise HTTPException(status_code=503, detail="Media repository unavailable")
         asset = repo.get_media_asset(asset_id)
@@ -390,9 +415,10 @@ def create_media_router(
                 beat_offset_sec=0.0,
                 bpm_asset_id=None,
             )
+        removed_clips = _remove_asset_clips(repo, asset.project_id, asset_id)
         repo.delete_media_asset(asset_id)
         _remove_asset_files(configured_settings, asset)
-        return Response(status_code=204)
+        return {"removed_clips": removed_clips}
 
     @api.get("/files/{rel_path:path}")
     def get_file(request: Request, rel_path: str) -> Response:

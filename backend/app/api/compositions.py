@@ -23,6 +23,11 @@ def _sequence_reference(item: Any) -> str | None:
     return None
 
 
+def _uses_unknown_asset(composition: Composition, known_asset_ids: set[str]) -> bool:
+    clips = [*composition.video_clips, *composition.audio_clips]
+    return any(clip.asset_id not in known_asset_ids for clip in clips)
+
+
 def create_compositions_router(
     repository: Any = None,
     app_settings: Any = None,
@@ -159,6 +164,9 @@ def create_compositions_router(
             composition = Composition.model_validate(
                 {**payload, "project_id": project_id, "updated_at": _now()}
             )
+            known_asset_ids = {asset.id for asset in repository.list_media_assets(project_id)}
+            if _uses_unknown_asset(composition, known_asset_ids):
+                raise ValueError("clip references an unknown asset")
             saved = repository.save_composition(composition)
         except Exception as exc:
             raise HTTPException(status_code=422, detail="Invalid composition") from exc

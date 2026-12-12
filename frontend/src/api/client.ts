@@ -75,8 +75,12 @@ export function createApiClient(fetcher?: typeof fetch) {
     async listProjectMedia(projectId: string): Promise<MediaAsset[]> {
       return request(projectPath(projectId, '/media'));
     },
-    async deleteMedia(assetId: string): Promise<void> {
-      await request(`/media/${enc(assetId)}`, { method: 'DELETE' });
+    async deleteMedia(assetId: string): Promise<{ removed_clips: number }> {
+      const body = await request<{ removed_clips?: number } | undefined>(
+        `/media/${enc(assetId)}`,
+        { method: 'DELETE' },
+      );
+      return { removed_clips: body?.removed_clips ?? 0 };
     },
     async uploadMedia(projectId: string, files: File[]): Promise<MediaAsset[]> {
       const form = new FormData();

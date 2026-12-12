@@ -24,8 +24,12 @@ FIXED_NOW = "2026-01-01T00:00:00+00:00"
 
 
 class _Runtime:
-    def __init__(self, tmp_path: Path, clock_value: str = FIXED_NOW) -> None:
-        self.settings = Settings(_env_file=None, data_dir=tmp_path / "analysis-data")
+    def __init__(
+        self, tmp_path: Path, clock_value: str = FIXED_NOW, **settings_overrides
+    ) -> None:
+        self.settings = Settings(
+            _env_file=None, data_dir=tmp_path / "analysis-data", **settings_overrides
+        )
         self.settings.ensure_data_dirs()
         self.repository = Database(
             lambda: sqlite3.connect(tmp_path / "analysis-run.sqlite3"),
@@ -269,3 +273,50 @@ def test_analysis_without_bpm_gives_provider_and_extractor_no_bpm(tmp_path):
     assert job.status == "completed"
     assert provider.calls == [{"bpm": None, "allowed_lengths": []}]
     assert [call["bpm"] for call in extractor.calls] == [None]
+
+
+def _analyze_to_the_end(runtime: _Runtime, project_id: str, provider):
+    extractor = _RecordingSceneExtractor()
+    with _client(runtime, provider, extractor) as client:
+        started = client.post(f"/api/projects/{project_id}/analyze")
+        assert started.status_code == 200
+        return runtime.job_manager.wait(started.json()["id"], timeout=5)
+
+
+def test_analysis_result_names_local_when_gemini_is_requested_without_a_key(tmp_path):
+    runtime = _Runtime(tmp_path, ai_provider="gemini", gemini_api_key="")
+    try:
+        project = runtime.repository.create_project("Gemini without key")
+        runtime.repository.update_project(project.id, bpm=120.0)
+        runtime.repository.create_media_asset(_video(project.id, "walk"))
+        provider = _RecordingProvider([_moment("walk", 1.0, 1.0)])
+
+        job = _analyze_to_the_end(runtime, project.id, provider)
+    finally:
+        runtime.close()
+
+    assert job is not None
+    assert job.status == "completed"
+    result = job.result
+    assert result.get("ai_provider") == "local"
+    assert result.get("visual_parts") == 1
+    assert result.get("audio_parts") == 0
+    assert len(result.get("part_ids")) == 1
+    assert isinstance(result.get("suggested_sequence"), list)
+
+
+def test_analysis_result_names_gemini_when_auto_has_a_gemini_key(tmp_path):
+    runtime = _Runtime(tmp_path, ai_provider="auto", gemini_api_key="gk")
+    try:
+        project = runtime.repository.create_project("Auto with key")
+        runtime.repository.update_project(project.id, bpm=120.0)
+        runtime.repository.create_media_asset(_video(project.id, "walk"))
+        provider = _RecordingProvider([_moment("walk", 1.0, 1.0)])
+
+        job = _analyze_to_the_end(runtime, project.id, provider)
+    finally:
+        runtime.close()
+
+    assert job is not None
+    assert job.status == "completed"
+    assert job.result.get("ai_provider") == "gemini"

@@ -5,7 +5,6 @@ import type {
   KenBurns,
   TimelineAudioClip,
   TimelineVisualClip,
-  Transition,
 } from '../types/studio';
 import { beatsToSeconds, clampFadeDurations, secondsToBeats } from '../utils/bpm';
 
@@ -16,11 +15,8 @@ export interface ClipInspectorProps {
 }
 
 const QUICK_BEATS: ReadonlyArray<number> = [2, 4, 8, 16];
-const TRANSITIONS: ReadonlyArray<Transition> = ['none', 'crossfade', 'fade_black', 'wipe_left'];
 const KEN_BURNS: ReadonlyArray<KenBurns> = ['none', 'zoom_in', 'zoom_out', 'pan_lr'];
 const COLOR_PRESETS: ReadonlyArray<ColorPreset> = ['original', 'warm', 'cool', 'bw', 'vivid', 'vignette'];
-const MIN_SPEED = 0.5;
-const MAX_SPEED = 2.0;
 const MIN_DURATION_SEC = 0.05;
 
 function isVisualClip(clip: TimelineAudioClip | TimelineVisualClip): clip is TimelineVisualClip {
@@ -98,10 +94,6 @@ export function ClipInspector({ clip = null, bpm = 120, onChange }: ClipInspecto
   const handleVolume = onNumber((value) => emit({ volume: clamp(value, 0, 1.5) }));
   const handleFadeIn = onNumber((value) => emitFades(value, clip.fade_out_sec));
   const handleFadeOut = onNumber((value) => emitFades(clip.fade_in_sec, value));
-  const handleSpeed = onNumber((value) => emit({ speed: clamp(value, MIN_SPEED, MAX_SPEED) }));
-  const handleTransitionDuration = onNumber((value) =>
-    emit({ transition_duration_sec: clamp(value, 0, clip.duration_sec) }),
-  );
 
   const durationBeats = round(secondsToBeats(clip.duration_sec, safeBpm), 2);
 
@@ -161,19 +153,6 @@ export function ClipInspector({ clip = null, bpm = 120, onChange }: ClipInspecto
             />
           </label>
         )}
-        {visual && visual.kind !== 'photo' && (
-          <label>
-            Speed (×)
-            <input
-              type="number"
-              min={MIN_SPEED}
-              max={MAX_SPEED}
-              step={0.05}
-              value={visual.speed}
-              onChange={handleSpeed}
-            />
-          </label>
-        )}
       </fieldset>
 
       <fieldset className="clip-inspector__group">
@@ -217,26 +196,6 @@ export function ClipInspector({ clip = null, bpm = 120, onChange }: ClipInspecto
       {visual && (
         <fieldset className="clip-inspector__group">
           <legend>Look</legend>
-          <label>
-            Transition
-            <select
-              value={visual.transition_in}
-              onChange={(event) => emit({ transition_in: event.target.value as Transition })}
-            >
-              {renderOptions(TRANSITIONS)}
-            </select>
-          </label>
-          <label>
-            Transition Duration (sec)
-            <input
-              type="number"
-              min={0}
-              step={0.05}
-              value={visual.transition_duration_sec}
-              disabled={visual.transition_in === 'none'}
-              onChange={handleTransitionDuration}
-            />
-          </label>
           {visual.kind === 'photo' && (
             <label>
               Ken Burns

@@ -54,6 +54,7 @@ export interface StudioState {
   trimClip: (clipId: string, durationSec: number) => void;
   splitClipAtPlayhead: (clipId: string) => void;
   deleteSelectedClip: () => void;
+  removeAsset: (assetId: string) => void;
   updateClip: (
     clipId: string,
     changes: Partial<TimelineVisualClip | TimelineAudioClip>,
@@ -329,6 +330,28 @@ export function createStudioStore(
           if (audio) return { ...composition, audio_clips: audio };
           return null;
         });
+      },
+      removeAsset: (assetId) => {
+        const { assets, parts, composition, selectedClipId } = get();
+        const changes: Partial<StudioState> = {
+          assets: assets.filter((asset) => asset.id !== assetId),
+          parts: parts.filter((part) => part.asset_id !== assetId),
+        };
+        if (composition) {
+          const video_clips = composition.video_clips.filter((clip) => clip.asset_id !== assetId);
+          const audio_clips = composition.audio_clips.filter((clip) => clip.asset_id !== assetId);
+          const removed =
+            video_clips.length !== composition.video_clips.length ||
+            audio_clips.length !== composition.audio_clips.length;
+          if (removed) {
+            changes.composition = stamp({ ...composition, video_clips, audio_clips });
+            const survivors = [...video_clips, ...audio_clips];
+            if (selectedClipId && !survivors.some((clip) => clip.id === selectedClipId)) {
+              changes.selectedClipId = null;
+            }
+          }
+        }
+        set(changes);
       },
       deleteSelectedClip: () => {
         const selected = get().selectedClipId;

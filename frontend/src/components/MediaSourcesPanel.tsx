@@ -27,6 +27,12 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function describeRemoval(filename: string, removedClips: number): string {
+  if (removedClips === 0) return `Removed "${filename}".`;
+  const clips = removedClips === 1 ? 'clip' : 'clips';
+  return `Removed "${filename}" and ${removedClips} timeline ${clips} that used it.`;
+}
+
 function isActive(job: Job): boolean {
   return job.status === 'queued' || job.status === 'running';
 }
@@ -75,6 +81,7 @@ export function MediaSourcesPanel(props: MediaSourcesPanelProps = {}) {
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [removalMessage, setRemovalMessage] = useState<string | null>(null);
   const refreshedJobRef = useRef<string | null>(null);
 
   const configured = Boolean(capabilities?.google_photos);
@@ -181,10 +188,12 @@ export function MediaSourcesPanel(props: MediaSourcesPanelProps = {}) {
 
   async function handleDelete(assetId: string) {
     setError(null);
+    setRemovalMessage(null);
     try {
-      await apiClient.deleteMedia(assetId);
-      const store = useStudioStore.getState();
-      store.setAssets(store.assets.filter((asset) => asset.id !== assetId));
+      const filename = assets.find((asset) => asset.id === assetId)?.filename ?? assetId;
+      const { removed_clips: removedClips } = await apiClient.deleteMedia(assetId);
+      useStudioStore.getState().removeAsset(assetId);
+      setRemovalMessage(describeRemoval(filename, removedClips));
       if (project) await refreshProject(project.id);
       onDelete?.(assetId);
     } catch (err) {
@@ -243,12 +252,18 @@ export function MediaSourcesPanel(props: MediaSourcesPanelProps = {}) {
           />
         </label>
         <p>Drop videos, photos, Live Photo pairs, or audio files here.</p>
+        <p>
+          You are responsible for the rights to audio you upload. Only audio catalog tracks are
+          checked for a CC0 or public-domain license.
+        </p>
         {uploading && <span role="status">Uploading…</span>}
       </div>
 
       <button type="button" onClick={() => onOpenAudioCatalog?.()}>
         Audio Catalog
       </button>
+
+      {removalMessage && <p role="status">{removalMessage}</p>}
 
       {error && (
         <p className="error" role="alert">

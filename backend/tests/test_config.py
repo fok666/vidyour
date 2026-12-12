@@ -76,6 +76,8 @@ def test_capabilities_use_local_defaults_when_external_providers_are_unconfigure
         "s3": False,
         "active_ai_provider": "local",
         "storage_backend": "local",
+        "requested_ai_provider": "auto",
+        "ai_fallback": False,
     }
 
 
@@ -142,6 +144,104 @@ def test_capabilities_auto_select_bedrock_without_gemini_when_credentials_presen
         True,
         "bedrock",
     )
+
+
+def _provider_report(settings):
+    capabilities = settings.capabilities()
+    return {
+        key: capabilities.get(key)
+        for key in ("requested_ai_provider", "active_ai_provider", "ai_fallback")
+    }
+
+
+def test_capabilities_flag_fallback_when_requested_gemini_has_no_key(monkeypatch):
+    clear_settings_env(monkeypatch)
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+
+    settings = Settings(_env_file=None)
+
+    assert _provider_report(settings) == {
+        "requested_ai_provider": "gemini",
+        "active_ai_provider": "local",
+        "ai_fallback": True,
+    }
+
+
+def test_capabilities_normalize_requested_provider_and_report_no_fallback(monkeypatch):
+    clear_settings_env(monkeypatch)
+    monkeypatch.setenv("AI_PROVIDER", " Auto ")
+    monkeypatch.setenv("GEMINI_API_KEY", "gk")
+
+    settings = Settings(_env_file=None)
+
+    assert _provider_report(settings) == {
+        "requested_ai_provider": "auto",
+        "active_ai_provider": "gemini",
+        "ai_fallback": False,
+    }
+
+
+def test_capabilities_flag_fallback_when_requested_bedrock_has_no_credentials(
+    monkeypatch,
+):
+    clear_settings_env(monkeypatch)
+    monkeypatch.setenv("AI_PROVIDER", "bedrock")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "")
+
+    settings = Settings(_env_file=None)
+
+    assert _provider_report(settings) == {
+        "requested_ai_provider": "bedrock",
+        "active_ai_provider": "local",
+        "ai_fallback": True,
+    }
+
+
+def test_capabilities_report_no_fallback_when_requested_gemini_has_key(monkeypatch):
+    clear_settings_env(monkeypatch)
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "gk")
+
+    settings = Settings(_env_file=None)
+
+    assert _provider_report(settings) == {
+        "requested_ai_provider": "gemini",
+        "active_ai_provider": "gemini",
+        "ai_fallback": False,
+    }
+
+
+def test_capabilities_report_no_fallback_when_requested_bedrock_has_credentials(
+    monkeypatch,
+):
+    clear_settings_env(monkeypatch)
+    monkeypatch.setenv("AI_PROVIDER", "bedrock")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+
+    settings = Settings(_env_file=None)
+
+    assert _provider_report(settings) == {
+        "requested_ai_provider": "bedrock",
+        "active_ai_provider": "bedrock",
+        "ai_fallback": False,
+    }
+
+
+def test_capabilities_flag_fallback_for_unknown_requested_provider(monkeypatch):
+    clear_settings_env(monkeypatch)
+    monkeypatch.setenv("AI_PROVIDER", "foo")
+
+    settings = Settings(_env_file=None)
+
+    assert _provider_report(settings) == {
+        "requested_ai_provider": "foo",
+        "active_ai_provider": "local",
+        "ai_fallback": True,
+    }
 
 
 def test_ensure_data_dirs_creates_private_root_and_required_subdirectories(

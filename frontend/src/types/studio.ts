@@ -141,5 +141,7 @@ export interface Capabilities {
   freesound: boolean;
   s3: boolean;
   active_ai_provider: string;
+  requested_ai_provider?: string;
+  ai_fallback?: boolean;
   storage_backend: string;
 }
