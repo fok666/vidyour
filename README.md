@@ -19,3 +19,12 @@ cd frontend
 npm install
 npm run dev   # http://localhost:5173, proxies /api to :8000
 ```
+
+## End-to-end tests
+
+```sh
+cd frontend
+npm run test:e2e   # ~1 min; real backend, Vite, Chromium and FFmpeg
+```
+
+The suite starts its own backend and Vite on throwaway data, generates its test media with FFmpeg, and costs nothing to run: it forces `AI_PROVIDER=local`, blanks every API key, AWS credential and S3 setting from `.env`, and points outbound traffic at a dead proxy. It refuses to start if any paid setting would still reach the backend. Set `E2E_BACKEND_PORT` / `E2E_FRONTEND_PORT` to run two copies at once.
