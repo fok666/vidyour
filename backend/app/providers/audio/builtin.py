@@ -132,6 +132,9 @@ class BuiltinDemoAudioProvider:
             and (not query or query in track.title.lower() or query in track.artist.lower())
         ]
 
+    def lookup_track(self, track_id: str) -> AudioCatalogTrack | None:
+        return next((item for item in BUILTIN_TRACKS if item.id == track_id), None)
+
     def download_track(self, track_id: str, output_dir: str | Path) -> Path:
         track = next((item for item in BUILTIN_TRACKS if item.id == track_id), None)
         if track is None or track.bpm is None:

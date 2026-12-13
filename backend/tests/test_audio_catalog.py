@@ -276,8 +276,6 @@ def test_jamendo_search_sends_license_and_client_filters_and_maps_track():
     assert request.url.path.rstrip("/").endswith("/tracks")
     params = dict(request.url.params)
     assert params["client_id"] == "test-client"
-    assert "license" in params
-    assert "cc" in params["license"].lower() or "creative" in params["license"].lower()
     assert len(tracks) == 1
     track = tracks[0]
     assert (
@@ -375,10 +373,10 @@ def test_jamendo_search_keeps_inclusive_bpm_bounds_and_skips_invalid_results():
     assert len(requests) == 1
     params = dict(requests[0].url.params)
     assert params["client_id"] == "test-client"
-    assert params["license"] == "cc"
-    assert params["license_cc"] == "1"
-    assert params["license_cc_nc"] == "0"
-    assert params["license_cc_nd"] == "0"
+    assert params["ccnc"] == "0"
+    assert params["ccnd"] == "0"
+    assert params["ccsa"] == "0"
+    assert "license_cc" not in params
     assert [(track.id, track.bpm) for track in tracks] == [
         ("at-lower-bound", 85.0),
         ("at-upper-bound", 115.0),
@@ -513,7 +511,7 @@ def test_audio_provider_rejects_malicious_download_url_before_fetching(
             return httpx.Response(
                 200, json={"results": [{"id": "jam-1", "audiodownload": malicious_url}]}
             )
-        return httpx.Response(200, json={"id": 42, "download": malicious_url})
+        return httpx.Response(200, json={"id": 42, "previews": {"preview-hq-mp3": malicious_url}})
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     try:
@@ -572,7 +570,7 @@ def test_audio_provider_rejects_untrusted_redirect_before_fetching(
                     },
                 )
             return httpx.Response(
-                200, json={"id": 42, "download": allowed_download_url}
+                200, json={"id": 42, "previews": {"preview-hq-mp3": allowed_download_url}}
             )
         return httpx.Response(302, headers={"location": malicious_url})
 
@@ -764,7 +762,7 @@ def test_freesound_download_without_url_does_not_fetch_or_write_audio():
 
     def handler(request):
         requests.append(request)
-        return httpx.Response(200, json={"id": 42, "download": ""})
+        return httpx.Response(200, json={"id": 42, "previews": {"preview-hq-mp3": ""}})
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     try:
@@ -790,7 +788,7 @@ def test_freesound_download_uses_default_file_writer(tmp_path):
     def handler(request):
         if request.url.path.rstrip("/").endswith("/42"):
             return httpx.Response(
-                200, json={"id": 42, "download": "https://downloads.freesound.org/42.mp3"}
+                200, json={"id": 42, "previews": {"preview-hq-mp3": "https://downloads.freesound.org/42.mp3"}}
             )
         return httpx.Response(200, content=audio_content)
 
@@ -892,7 +890,7 @@ def test_freesound_search_and_track_lookup_use_authorization_header_not_url_secr
             return httpx.Response(200, json={"results": []})
         if request.url.path.rstrip("/").endswith("/42"):
             return httpx.Response(
-                200, json={"id": 42, "download": "https://freesound.org/42/download/"}
+                200, json={"id": 42, "previews": {"preview-hq-mp3": "https://freesound.org/42/download/"}}
             )
         return httpx.Response(200, content=b"audio")
 
@@ -924,3 +922,115 @@ def test_freesound_search_and_track_lookup_use_authorization_header_not_url_secr
     media_requests = [request for request in requests if request not in api_requests]
     assert len(media_requests) == 1
     assert media_requests[0].headers.get("Authorization") is None
+
+
+def test_jamendo_lookup_fetches_selected_track_by_id_without_licence_filter():
+    requests = []
+    payload = {
+        "results": [
+            {
+                "id": "jam-9",
+                "name": "Rare Piano",
+                "artist_name": "Example Artist",
+                "duration": 60,
+                "audio": "https://prod-1.storage.jamendo.com/preview.mp3",
+                "audiodownload": "https://prod-1.storage.jamendo.com/download.mp3",
+                "license_ccurl": "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+                "bpm": 90,
+            }
+        ]
+    }
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=payload)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = JamendoAudioProvider(Settings(_env_file=None, jamendo_client_id="test-client"), client=client)
+
+    track = provider.lookup_track("jam-9")
+
+    query = parse_qs(requests[0].url.query.decode())
+    assert query["id"] == ["jam-9"]
+    assert not {"ccnc", "ccnd", "ccsa", "search"} & set(query)
+    assert (track.id, track.title, track.bpm, track.license) == (
+        "jam-9",
+        "Rare Piano",
+        90.0,
+        "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+    )
+
+
+def test_freesound_lookup_fetches_selected_sound_by_id_with_auth_header():
+    requests = []
+    payload = {
+        "id": 42,
+        "name": "Piano Loop",
+        "username": "Sound Maker",
+        "duration": 8.5,
+        "license": "https://creativecommons.org/licenses/by/4.0/",
+        "previews": {"preview-hq-mp3": "https://cdn.freesound.org/preview.mp3"},
+        "download": "https://downloads.freesound.org/download.mp3",
+    }
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=payload)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = FreesoundAudioProvider(Settings(_env_file=None, freesound_api_key="test-key"), client=client)
+
+    track = provider.lookup_track("42")
+
+    assert requests[0].url.path == "/apiv2/sounds/42/"
+    assert requests[0].headers["Authorization"] == "Token test-key"
+    assert "token" not in requests[0].url.query.decode().lower()
+    assert (track.id, track.title, track.license) == (
+        "42",
+        "Piano Loop",
+        "https://creativecommons.org/licenses/by/4.0/",
+    )
+
+
+def test_builtin_lookup_returns_selected_track_or_none():
+    provider = BuiltinDemoAudioProvider()
+
+    assert provider.lookup_track("builtin-124").title == "House Drive"
+    assert provider.lookup_track("builtin-999") is None
+
+
+def test_freesound_download_fetches_hq_preview_not_oauth_original(tmp_path):
+    # Freesound's original-file download needs OAuth2; with an API key only the
+    # previews are downloadable, so import must fetch the HQ MP3 preview.
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if request.url.path.rstrip("/").endswith("/42"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": 42,
+                    "download": "https://freesound.org/apiv2/sounds/42/download/",
+                    "previews": {
+                        "preview-hq-mp3": "https://cdn.freesound.org/previews/0/42-hq.mp3",
+                        "preview-lq-mp3": "https://cdn.freesound.org/previews/0/42-lq.mp3",
+                    },
+                },
+            )
+        return httpx.Response(200, content=b"hq preview bytes")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        provider = FreesoundAudioProvider(
+            Settings(_env_file=None, freesound_api_key="test-key"), client=client
+        )
+        output = provider.download_track("42", tmp_path)
+    finally:
+        client.close()
+
+    assert output == tmp_path / "42.mp3"
+    assert output.read_bytes() == b"hq preview bytes"
+    assert "previews" in requests[0].url.params["fields"]
+    assert [str(r.url) for r in requests[1:]] == ["https://cdn.freesound.org/previews/0/42-hq.mp3"]
+    assert "authorization" not in {k.lower() for k in requests[1].headers}

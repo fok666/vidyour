@@ -132,6 +132,10 @@ export class VidyourApi {
     return this.request('DELETE', `/api/media/${assetId}`);
   }
 
+  searchCatalog(q: string, provider = 'all'): Promise<any[]> {
+    return this.ok('GET', `/api/audio-catalog/search?provider=${encodeURIComponent(provider)}&q=${encodeURIComponent(q)}`);
+  }
+
   importCatalogTrack(projectId: string, trackId: string, provider = 'builtin'): Promise<ApiResponse<any>> {
     return this.request('POST', `/api/projects/${projectId}/audio-catalog/import`, { provider, track_id: trackId });
   }

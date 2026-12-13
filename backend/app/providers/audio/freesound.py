@@ -8,12 +8,14 @@ from urllib.parse import quote, urljoin
 import httpx
 
 from app.models import AudioCatalogTrack
+from app.providers.audio.base import is_allowed_license
 
 _API_URL = "https://freesound.org/apiv2"
 _DOWNLOAD_HOSTS = frozenset(
     {"freesound.org", "cdn.freesound.org", "downloads.freesound.org"}
 )
 _MAX_DOWNLOAD_REDIRECTS = 5
+_SOUND_FIELDS = "id,name,username,duration,license,previews,download,analysis"
 
 
 class FreesoundAudioProvider:
@@ -44,7 +46,7 @@ class FreesoundAudioProvider:
             params={
                 "query": q.strip(),
                 "filter": 'license:"Creative Commons 0" OR license:"Attribution"',
-                "fields": "id,name,username,duration,license,previews,download,analysis",
+                "fields": _SOUND_FIELDS,
                 "page_size": 50,
             },
             headers={"Authorization": f"Token {api_key}"},
@@ -52,34 +54,45 @@ class FreesoundAudioProvider:
         response.raise_for_status()
         tracks: list[AudioCatalogTrack] = []
         for item in response.json().get("results", []):
-            license_url = str(item.get("license") or "")
-            if not _is_allowed_license(license_url):
+            track = self._to_track(item)
+            if not is_allowed_license(track.license):
                 continue
-            bpm = _optional_float(_extract_bpm(item))
-            if bpm_min is not None and (bpm is None or bpm < bpm_min):
+            if bpm_min is not None and (track.bpm is None or track.bpm < bpm_min):
                 continue
-            if bpm_max is not None and (bpm is None or bpm > bpm_max):
+            if bpm_max is not None and (track.bpm is None or track.bpm > bpm_max):
                 continue
-            previews = item.get("previews") or {}
-            tracks.append(
-                AudioCatalogTrack(
-                    id=str(item.get("id", "")),
-                    provider=self.name,
-                    title=str(item.get("name") or ""),
-                    artist=str(item.get("username") or ""),
-                    bpm=bpm,
-                    duration_sec=float(item.get("duration") or 0),
-                    preview_url=str(
-                        previews.get("preview-hq-mp3")
-                        or previews.get("preview-lq-mp3")
-                        or ""
-                    ),
-                    download_url=str(item.get("download") or ""),
-                    license=license_url,
-                    attribution=str(item.get("username") or ""),
-                )
-            )
+            tracks.append(track)
         return tracks
+
+    def lookup_track(self, track_id: str) -> AudioCatalogTrack | None:
+        api_key = getattr(self.settings, "freesound_api_key", "")
+        if not api_key:
+            return None
+        client = self.client or httpx.Client(timeout=15)
+        response = client.get(
+            f"{_API_URL}/sounds/{quote(str(track_id), safe='')}/",
+            params={"fields": _SOUND_FIELDS},
+            headers={"Authorization": f"Token {api_key}"},
+        )
+        response.raise_for_status()
+        return self._to_track(response.json())
+
+    def _to_track(self, item: dict[str, Any]) -> AudioCatalogTrack:
+        previews = item.get("previews") or {}
+        return AudioCatalogTrack(
+            id=str(item.get("id", "")),
+            provider=self.name,
+            title=str(item.get("name") or ""),
+            artist=str(item.get("username") or ""),
+            bpm=_optional_float(_extract_bpm(item)),
+            duration_sec=float(item.get("duration") or 0),
+            preview_url=str(
+                previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3") or ""
+            ),
+            download_url=str(item.get("download") or ""),
+            license=str(item.get("license") or ""),
+            attribution=str(item.get("username") or ""),
+        )
 
     def download_track(self, track_id: str, output_dir: str | Path) -> Path:
         api_key = getattr(self.settings, "freesound_api_key", "")
@@ -89,12 +102,14 @@ class FreesoundAudioProvider:
         headers = {"Authorization": f"Token {api_key}"}
         response = client.get(
             f"{_API_URL}/sounds/{quote(str(track_id), safe='')}/",
-            params={"fields": "id,download"},
+            params={"fields": "id,previews"},
             headers=headers,
             follow_redirects=False,
         )
         response.raise_for_status()
-        download_url = response.json().get("download")
+        # The original file needs OAuth2; an API key can only fetch the previews.
+        previews = response.json().get("previews") or {}
+        download_url = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
         if not download_url:
             return Path()
         # Never forward the API credential to the arbitrary media URL.
@@ -133,16 +148,6 @@ def _get_download_response(client: Any, download_url: str) -> httpx.Response:
         return response
     raise httpx.TooManyRedirects(
         "Too many Freesound download redirects", request=response.request
-    )
-
-
-def _is_allowed_license(value: str) -> bool:
-    normalized = value.lower()
-    return (
-        "publicdomain/zero" in normalized
-        or "creativecommons.org/licenses/by/" in normalized
-        or "creative commons 0" in normalized
-        or "cc-by" in normalized
     )
 
 

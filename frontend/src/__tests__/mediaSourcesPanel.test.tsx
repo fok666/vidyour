@@ -735,7 +735,7 @@ describe('MediaSourcesPanel', () => {
 
     // THEN the upload area shows the rights text
     expect(dropzone.textContent).toContain(
-      'You are responsible for the rights to audio you upload. Only audio catalog tracks are checked for a CC0 or public-domain license.',
+      'You are responsible for the rights to audio you upload. Only audio catalog tracks are checked for a CC0, public-domain or CC BY license.',
     );
   });
 });

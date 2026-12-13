@@ -381,7 +381,7 @@ describe('studio slice 2 integration (real App and store, fake fetch, fake timer
     const panel = screen.getByRole('region', { name: 'Media & Audio Sources' });
     expect(
       within(panel).getByText(
-        'You are responsible for the rights to audio you upload. Only audio catalog tracks are checked for a CC0 or public-domain license.',
+        'You are responsible for the rights to audio you upload. Only audio catalog tracks are checked for a CC0, public-domain or CC BY license.',
       ),
     ).toBeInTheDocument();
   });
