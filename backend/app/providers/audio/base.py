@@ -1,9 +1,26 @@
 """Shared audio catalog provider contract."""
 
+import logging
 from pathlib import Path
 from typing import Any, Protocol
 
 from app.models import AudioCatalogTrack
+
+logger = logging.getLogger(__name__)
+
+_PUBLIC_DOMAIN_MARKER = "creativecommons.org/publicdomain/"
+_CC_BY_MARKER = "creativecommons.org/licenses/by/"
+
+
+def is_allowed_license(value: str | None) -> bool:
+    """Catalog licence rule (D38): CC0, public domain, or CC BY (attribution only)."""
+    if not value:
+        return False
+    text = value.strip()
+    if text == "CC0":
+        return True
+    lowered = text.lower()
+    return _PUBLIC_DOMAIN_MARKER in lowered or _CC_BY_MARKER in lowered
 
 
 class AudioCatalogProvider(Protocol):
@@ -17,6 +34,10 @@ class AudioCatalogProvider(Protocol):
         bpm_min: float | None = None,
         bpm_max: float | None = None,
     ) -> list[AudioCatalogTrack]: ...
+
+    def lookup_track(self, track_id: str) -> AudioCatalogTrack | None:
+        """Return the track with this provider ID, without any query or licence filter."""
+        ...
 
     def download_track(self, track_id: str, output_dir: str | Path) -> Path: ...
 
@@ -36,10 +57,17 @@ def search_audio_catalog(
     tracks: list[AudioCatalogTrack] = []
     for item in selected:
         try:
-            tracks.extend(item.search(q=q, bpm_min=bpm_min, bpm_max=bpm_max))
-        except Exception:
+            found = item.search(q=q, bpm_min=bpm_min, bpm_max=bpm_max)
+        except Exception as exc:
             # Catalogs are independent: an outage must not hide other sources.
+            # Log the exception type only; messages can carry URLs or credentials.
+            logger.warning(
+                "Audio catalog search failed for provider %s: %s",
+                item.name,
+                type(exc).__name__,
+            )
             continue
+        tracks.extend(track for track in found if is_allowed_license(track.license))
     return tracks
 
 

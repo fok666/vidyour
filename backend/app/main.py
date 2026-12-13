@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import truststore
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -70,6 +71,9 @@ def create_app(
     oauth_provider: Any = None,
     oauth_transaction_store: Any = None,
 ) -> FastAPI:
+    # Trust the OS certificate store before any HTTPS client is built, so the
+    # provider clients work behind corporate TLS proxies.
+    truststore.inject_into_ssl()
     configured_settings = app_settings or settings
     configured_settings.ensure_data_dirs()
     owned_google_photos_client = None

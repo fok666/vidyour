@@ -154,9 +154,10 @@ export async function startStack(options: StackOptions): Promise<Stack> {
       }
     }
 
+    // --bypass-lock: a studio dev server for this project on another port must not block the test server.
     frontend = startProcess(
       process.execPath,
-      [resolve(FRONTEND_ROOT, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(FRONTEND_PORT), '--strictPort'],
+      [resolve(FRONTEND_ROOT, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(FRONTEND_PORT), '--strictPort', '--bypass-lock'],
       {
         cwd: FRONTEND_ROOT,
         env: costSafeEnvironment({ E2E_BACKEND_PORT: String(BACKEND_PORT), NODE_OPTIONS: '--dns-result-order=ipv4first' }, dataDir),

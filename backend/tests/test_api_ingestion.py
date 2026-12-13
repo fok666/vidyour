@@ -1492,6 +1492,13 @@ def test_remote_audio_import_resolves_id_and_uses_stubbed_provider_download(
                     200,
                     json={
                         "id": track_id,
+                        "name": "Provider Song",
+                        "username": "Provider Artist",
+                        "duration": 40,
+                        "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+                        "previews": {
+                            "preview-hq-mp3": "https://downloads.freesound.org/preview"
+                        },
                         "download": f"https://downloads.freesound.org/{track_id}.wav",
                     },
                 )
@@ -1503,7 +1510,7 @@ def test_remote_audio_import_resolves_id_and_uses_stubbed_provider_download(
             rig.settings,
             client=httpx.Client(transport=httpx.MockTransport(handler)),
         )
-        expected_download = f"https://downloads.freesound.org/{track_id}.wav"
+        expected_download = "https://downloads.freesound.org/preview"
 
     rig.context.audio_providers.append(provider)
     project = _project(client)
@@ -1554,6 +1561,9 @@ def test_audio_import_passes_through_store_http_exception(rig, client, monkeypat
                 )
             ]
 
+        def lookup_track(self, track_id):
+            return next((track for track in self.search() if track.id == track_id), None)
+
         def download_track(self, _track_id, output_dir):
             path = Path(output_dir) / "track.wav"
             path.write_bytes(b"audio")
@@ -1598,6 +1608,9 @@ def test_audio_provider_errors_are_sanitized_and_untrusted_urls_are_not_download
                     attribution="",
                 )
             ]
+
+        def lookup_track(self, track_id):
+            return next((track for track in self.search() if track.id == track_id), None)
 
         def download_track(self, _track_id, _output_dir):
             raise RuntimeError("secret token and upstream response")
@@ -1727,6 +1740,9 @@ def test_audio_import_rejects_invalid_provider_output_paths_safely(
                     attribution="",
                 )
             ]
+
+        def lookup_track(self, track_id):
+            return next((track for track in self.search() if track.id == track_id), None)
 
         def download_track(self, _track_id, output_dir):
             if output_kind == "outside":

@@ -83,6 +83,9 @@ class _FakeAudioProvider:
             )
         ]
 
+    def lookup_track(self, track_id):
+        return next((track for track in self.search() if track.id == track_id), None)
+
     def download_track(self, track_id, temp_dir):
         self.temp_dir = Path(temp_dir)
         return self.behaviour(self, track_id, Path(temp_dir))

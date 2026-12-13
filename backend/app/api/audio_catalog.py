@@ -12,12 +12,9 @@ from fastapi import APIRouter, HTTPException
 from app.api import AppContext, context_value
 from app.config import Settings, ensure_private_directory, open_private_file
 from app.providers.audio import get_audio_providers, search_audio_catalog
+from app.providers.audio.base import is_allowed_license
 
 _TRACK_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
-
-
-def _is_allowed_license(value: str) -> bool:
-    return value == "CC0" or "creativecommons.org/publicdomain/" in value
 
 
 def _secure_provider_writer(
@@ -86,20 +83,19 @@ def create_audio_catalog_router(
         if selected is None:
             raise HTTPException(status_code=404, detail="Audio track not found")
         try:
-            matches = selected.search()
-            track = next(
-                (item for item in matches if str(item.id) == track_id),
-                None,
-            )
+            # Look the selected ID up directly: a catalog search is filtered by the
+            # user's query, so the track may not appear in an unfiltered listing.
+            track = selected.lookup_track(track_id)
         except Exception as exc:
             raise HTTPException(
                 status_code=502, detail="Audio provider request failed"
             ) from exc
         if track is None:
             raise HTTPException(status_code=404, detail="Audio track not found")
-        if not _is_allowed_license(track.license or ""):
+        if not is_allowed_license(track.license):
             raise HTTPException(
-                status_code=422, detail="Only CC0 or public-domain audio can be used"
+                status_code=422,
+                detail="Only CC0, public-domain or CC BY audio can be used",
             )
 
         data_dir = Path(configured_settings.data_dir).resolve()

@@ -71,7 +71,7 @@ test('R10: the media panel upload area states the rights responsibility text', a
   await openStudio(page, stack);
   await expect(
     mediaPanel(page).getByText(
-      'You are responsible for the rights to audio you upload. Only audio catalog tracks are checked for a CC0 or public-domain license.',
+      'You are responsible for the rights to audio you upload. Only audio catalog tracks are checked for a CC0, public-domain or CC BY license.',
       { exact: true },
     ),
   ).toBeVisible();

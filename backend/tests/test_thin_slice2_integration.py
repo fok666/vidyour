@@ -34,6 +34,7 @@ pytestmark = pytest.mark.skipif(
 
 CC_BY = "https://creativecommons.org/licenses/by/4.0/"
 PUBLIC_DOMAIN = "https://creativecommons.org/publicdomain/zero/1.0/"
+CC_BY_NC_SA = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
@@ -74,7 +75,7 @@ def probe(path: Path) -> dict:
 
 
 class StubCatalogProvider:
-    """External catalog stand-in: one CC-BY track, one public-domain track."""
+    """External catalog stand-in: CC-BY, public-domain and refused NC tracks."""
 
     name = "stub"
 
@@ -84,6 +85,7 @@ class StubCatalogProvider:
         self.tracks = [
             self._track("cc-by-1", CC_BY),
             self._track("pd-1", PUBLIC_DOMAIN),
+            self._track("nc-1", CC_BY_NC_SA),
         ]
 
     @staticmethod
@@ -98,11 +100,14 @@ class StubCatalogProvider:
             preview_url="",
             download_url="",
             license=license_url,
-            attribution="",
+            attribution="Stub Artist",
         )
 
     def search(self, q="", bpm_min=None, bpm_max=None):
         return list(self.tracks)
+
+    def lookup_track(self, track_id):
+        return next((track for track in self.search() if track.id == track_id), None)
 
     def download_track(self, track_id, output_dir):
         self.downloads.append(track_id)
@@ -438,17 +443,31 @@ def test_forty_hard_cut_clips_render_h264_aac_to_the_end_of_v1(rig, tmp_path):
 # --- R10: audio catalog license rule ---
 
 
-def test_cc_by_track_is_refused_and_nothing_is_stored(stub_rig):
+def test_nc_track_is_refused_and_nothing_is_stored(stub_rig):
     project = create_project(stub_rig)
 
-    response = import_track(stub_rig, project["id"], "stub", "cc-by-1")
+    response = import_track(stub_rig, project["id"], "stub", "nc-1")
 
     assert response.status_code == 422
-    assert response.json() == {"detail": "Only CC0 or public-domain audio can be used"}
+    assert response.json() == {
+        "detail": "Only CC0, public-domain or CC BY audio can be used"
+    }
     assert stub_rig.stub.downloads == []
     listed = stub_rig.client.get(f"/api/projects/{project['id']}/media")
     assert listed.status_code == 200
     assert listed.json() == []
+
+
+def test_cc_by_track_is_imported_with_license_and_attribution(stub_rig):
+    project = create_project(stub_rig)
+
+    response = import_track(stub_rig, project["id"], "stub", "cc-by-1")
+
+    assert response.status_code == 200
+    asset = response.json()
+    assert asset["kind"] == "audio"
+    assert asset["metadata"]["license"] == CC_BY
+    assert asset["metadata"]["attribution"] == "Stub Artist"
 
 
 def test_public_domain_track_is_imported_with_its_license(stub_rig):

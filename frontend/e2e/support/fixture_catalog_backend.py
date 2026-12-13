@@ -1,8 +1,8 @@
 """Test-only uvicorn factory for the license e2e: the real app plus one local catalog provider.
 
-The built-in catalog is CC0 only and Jamendo or Freesound need network access and keys, so the CC-BY
-refusal cannot be reached with the real providers offline. This factory adds a provider named
-"fixture" that lists one CC-BY track and one CC0 track and copies a local audio file for either.
+The built-in catalog is CC0 only and Jamendo or Freesound need network access and keys, so the CC BY
+and BY-NC cases cannot be reached with the real providers offline. This factory adds a provider named
+"fixture" that lists a CC BY track, a CC0 track and a BY-NC-SA track, and copies a local audio file for any.
 It makes no network call and does not change any application module; only the provider list that
 create_app receives is extended.
 
@@ -20,13 +20,14 @@ from app.models import AudioCatalogTrack
 FIXTURE_TRACKS = {
     "cc-by-track": "https://creativecommons.org/licenses/by/4.0/",
     "cc0-track": "CC0",
+    "nc-track": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
 }
 
 
 class FixtureCatalogProvider:
     name = "fixture"
 
-    def search(self) -> list[AudioCatalogTrack]:
+    def search(self, q: str = "", bpm_min: Any = None, bpm_max: Any = None) -> list[AudioCatalogTrack]:
         return [
             AudioCatalogTrack(
                 id=track_id,
@@ -38,10 +39,13 @@ class FixtureCatalogProvider:
                 preview_url="",
                 download_url="",
                 license=license_value,
-                attribution="",
+                attribution="Fixture Artist",
             )
             for track_id, license_value in FIXTURE_TRACKS.items()
         ]
+
+    def lookup_track(self, track_id: str) -> AudioCatalogTrack | None:
+        return next((track for track in self.search() if track.id == track_id), None)
 
     def download_track(self, track_id: str, output_dir: str | Path) -> Path:
         target = Path(output_dir) / f"{track_id}.mp3"

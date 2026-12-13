@@ -50,10 +50,11 @@ class JamendoAudioProvider:
             "limit": 50,
             "audioformat": "mp31",
             "include": "musicinfo",
-            "license": "cc",
-            "license_cc": "1",
-            "license_cc_nc": "0",
-            "license_cc_nd": "0",
+            # Jamendo v3 enforces its licence filter only through these booleans
+            # (0 excludes the clause); the older license/license_cc* params are ignored.
+            "ccnc": "0",
+            "ccnd": "0",
+            "ccsa": "0",
         }
         if q.strip():
             params["search"] = q.strip()
@@ -61,29 +62,48 @@ class JamendoAudioProvider:
         response.raise_for_status()
         tracks: list[AudioCatalogTrack] = []
         for item in response.json().get("results", []):
-            license_url = str(item.get("license_ccurl") or "")
-            if not license_url:
+            track = self._to_track(item)
+            if not track.license:
                 continue
-            bpm = _optional_float(item.get("bpm"))
-            if bpm_min is not None and (bpm is None or bpm < bpm_min):
+            if bpm_min is not None and (track.bpm is None or track.bpm < bpm_min):
                 continue
-            if bpm_max is not None and (bpm is None or bpm > bpm_max):
+            if bpm_max is not None and (track.bpm is None or track.bpm > bpm_max):
                 continue
-            tracks.append(
-                AudioCatalogTrack(
-                    id=str(item.get("id", "")),
-                    provider=self.name,
-                    title=str(item.get("name") or ""),
-                    artist=str(item.get("artist_name") or ""),
-                    bpm=bpm,
-                    duration_sec=float(item.get("duration") or 0),
-                    preview_url=str(item.get("audio") or ""),
-                    download_url=str(item.get("audiodownload") or ""),
-                    license=license_url,
-                    attribution=str(item.get("artist_name") or ""),
-                )
-            )
+            tracks.append(track)
         return tracks
+
+    def lookup_track(self, track_id: str) -> AudioCatalogTrack | None:
+        client_id = getattr(self.settings, "jamendo_client_id", "")
+        if not client_id:
+            return None
+        client = self.client or httpx.Client(timeout=15)
+        response = client.get(
+            f"{_API_URL}/tracks",
+            params={
+                "client_id": client_id,
+                "format": "json",
+                "id": track_id,
+                "audioformat": "mp31",
+                "include": "musicinfo",
+            },
+        )
+        response.raise_for_status()
+        results = response.json().get("results", [])
+        return self._to_track(results[0]) if results else None
+
+    def _to_track(self, item: dict[str, Any]) -> AudioCatalogTrack:
+        return AudioCatalogTrack(
+            id=str(item.get("id", "")),
+            provider=self.name,
+            title=str(item.get("name") or ""),
+            artist=str(item.get("artist_name") or ""),
+            bpm=_optional_float(item.get("bpm")),
+            duration_sec=float(item.get("duration") or 0),
+            preview_url=str(item.get("audio") or ""),
+            download_url=str(item.get("audiodownload") or ""),
+            license=str(item.get("license_ccurl") or ""),
+            attribution=str(item.get("artist_name") or ""),
+        )
 
     def download_track(self, track_id: str, output_dir: str | Path) -> Path:
         client_id = getattr(self.settings, "jamendo_client_id", "")

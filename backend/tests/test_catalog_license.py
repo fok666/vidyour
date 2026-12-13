@@ -1,4 +1,4 @@
-"""Audio catalog import license rule: only CC0 or public-domain tracks are imported."""
+"""Audio catalog import licence rule (D38): CC0, public-domain or CC BY tracks only."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -15,7 +15,7 @@ from app.config import Settings
 from app.db import Database
 from app.models import AudioCatalogTrack
 
-LICENSE_REFUSED = {"detail": "Only CC0 or public-domain audio can be used"}
+LICENSE_REFUSED = {"detail": "Only CC0, public-domain or CC BY audio can be used"}
 TRACK_ID = "track-1"
 
 
@@ -41,6 +41,9 @@ class FakeCatalogProvider:
 
     def search(self) -> list[AudioCatalogTrack]:
         return [self.track]
+
+    def lookup_track(self, track_id: str) -> AudioCatalogTrack | None:
+        return self.track if track_id == self.track.id else None
 
     def download_track(self, track_id: str, destination: Path) -> Path:
         self.downloads.append(track_id)
@@ -85,8 +88,13 @@ def _client(
 
 @pytest.mark.parametrize(
     "license_value",
-    ["https://creativecommons.org/licenses/by/4.0/", ""],
-    ids=["by-4.0", "empty"],
+    [
+        "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+        "https://creativecommons.org/licenses/by-nd/4.0/",
+        "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+        "",
+    ],
+    ids=["by-nc-sa", "by-nd", "by-nc-nd", "empty"],
 )
 def test_import_of_track_with_disallowed_license_is_refused_without_download_or_asset(
     tmp_path: Path, database: Database, license_value: str
@@ -110,3 +118,55 @@ def test_import_of_track_with_disallowed_license_is_refused_without_download_or_
         [],
         [],
     )
+
+
+
+class QueryOnlyCatalogProvider:
+    """Catalog whose unfiltered search omits the track: only the query 'piano' lists it."""
+
+    name = "query"
+
+    def __init__(self, license_value: str) -> None:
+        self.track = AudioCatalogTrack(
+            id=TRACK_ID,
+            provider=self.name,
+            title="Piano",
+            artist="Artist",
+            bpm=120.0,
+            duration_sec=30.0,
+            preview_url="",
+            download_url="",
+            license=license_value,
+            attribution="Artist",
+        )
+        self.downloads: list[str] = []
+
+    def search(self, q: str = "", bpm_min: Any = None, bpm_max: Any = None) -> list[AudioCatalogTrack]:
+        return [self.track] if q.strip().lower() == "piano" else []
+
+    def lookup_track(self, track_id: str) -> AudioCatalogTrack | None:
+        return self.track if track_id == TRACK_ID else None
+
+    def download_track(self, track_id: str, destination: Path) -> Path:
+        self.downloads.append(track_id)
+        target = Path(destination) / f"{track_id}.mp3"
+        target.write_bytes(b"audio")
+        return target
+
+
+def test_import_finds_track_that_only_a_query_lists(
+    tmp_path: Path, database: Database
+) -> None:
+    # The search listed the track only for 'piano', so import must look it up by id.
+    # Import previously re-ran the unfiltered search and answered 404 here.
+    provider = QueryOnlyCatalogProvider("https://creativecommons.org/licenses/by/4.0/")
+    project = database.create_project("Demo")
+    assert project is not None
+    with _client(tmp_path, database, provider) as client:
+        response = client.post(
+            f"/api/projects/{project.id}/audio-catalog/import",
+            json={"provider": provider.name, "track_id": TRACK_ID},
+        )
+
+    assert response.status_code != 404
+    assert provider.downloads == [TRACK_ID]
