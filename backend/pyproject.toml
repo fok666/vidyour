@@ -18,7 +18,7 @@ dependencies = [
     "scipy==1.17.1",
     "pillow==13.0.0",
     "google-genai==3.10.0",
-    "boto3==1.44.23",
+    "boto3==1.45.3",
     "truststore==0.10.5",  # trust the OS certificate store (corporate TLS proxies)
     "botocore[crt]==1.44.23",  # `aws login` profiles need the CRT credential provider
 ]
