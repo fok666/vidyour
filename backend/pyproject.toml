@@ -20,7 +20,7 @@ dependencies = [
     "google-genai==3.12.0",
     "boto3==1.45.3",
     "truststore==0.10.5",  # trust the OS certificate store (corporate TLS proxies)
-    "botocore[crt]==1.45.3",  # `aws login` profiles need the CRT credential provider
+    "botocore[crt]==1.45.5",  # `aws login` profiles need the CRT credential provider
 ]
 
 [project.optional-dependencies]
