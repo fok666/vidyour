@@ -1,15 +1,21 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+# Options: https://docs.github.com/code-security/dependabot/working-with-dependabot/dependabot-options-reference
 
 version: 2
 updates:
-  - package-ecosystem: "npm" # See documentation for possible values
-    directory: "/frontend/" # Location of package manifests
+  - package-ecosystem: "npm"
+    directory: "/frontend/"
     schedule:
       interval: "weekly"
-  - package-ecosystem: "pip" # See documentation for possible values
-    directory: "/backend/" # Location of package manifests
+  - package-ecosystem: "uv" # not "pip": pip bumps pyproject.toml without updating uv.lock
+    directory: "/backend/"
+    schedule:
+      interval: "weekly"
+    groups:
+      boto: # boto3 and botocore pin each other, so they only resolve together
+        patterns:
+          - "boto3"
+          - "botocore"
+  - package-ecosystem: "github-actions"
+    directory: "/"
     schedule:
       interval: "weekly"
